@@ -161,6 +161,12 @@ def main():
             bench.setdefault(tool, []).append({"id": qid, "split": "regression (v1)" if qid.startswith("Q") else "development", "q": text, "args": args})
 
     results, examples = {}, {}
+    open_ids = set(splits["regression"]) | dev   # reference answers are read for open-split ids only, never heldout
+    reference = {}
+    for path in (FA26 / "benchmark" / "reference_answers.json", FA26 / "benchmark" / "v2" / "reference_answers.json"):
+        for a in json.loads(path.read_text())["answers"]:
+            if a["id"] in open_ids and a["id"] in EXAMPLES:
+                reference[a["id"]] = a.get("facts") or {}
     for qid, rule in EXAMPLES.items():
         hit = next(((t, b) for t, bs in bench.items() for b in bs if b["id"] == qid), None)
         if not hit:
@@ -172,7 +178,12 @@ def main():
                 f["evidence"] = sorted(f"manifest:{m}" for m in T.MANIFEST_SCOPE[tool])
         ans = {"id": qid, "question": b["q"], "status": "answer", "facts": facts, "tool": tool, "args": b["args"],
                "cypher": T.TOOLS[tool]["cypher"].strip(), "reasons": [], "timings": None}
-        results[qid] = {"rows": [{"key": k, "value": f["value"], "evidence": len(f["evidence"])} for k, f in facts.items()]}
+        ref = reference.get(qid)
+        same = ref is not None and {k: Decimal(str(v["value"])) for k, v in ref.items()} == {k: Decimal(str(f["value"])) for k, f in facts.items()}
+        note = ("computed from the snapshot CSV files without the database"
+                + ("; equal to the benchmark reference answer" if same else "" if ref is None else "; DIFFERS from the benchmark reference answer"))
+        results[qid] = {"rows": [{"key": k, "value": f["value"], "evidence": len(f["evidence"])} for k, f in facts.items()],
+                        "note": note}
         views = build_views(ans, evidence_rows(facts), table)
         ans["facts"] = {k: {"value": f["value"], "evidence_n": len(f["evidence"])} for k, f in facts.items()}  # same shape as /api/ask
         examples[qid] = {"answer": ans, "views": views}
