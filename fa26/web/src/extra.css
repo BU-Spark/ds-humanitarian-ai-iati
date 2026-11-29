@@ -1,0 +1,28 @@
+/* ---- navigation, threads, libraries index (web/src/extra.css) ---- */
+#libindex{display:none}body.libindex #libindex{display:block;padding-block:96px 40px}
+#libindex h2{margin:.3em 0 .8em}
+body.inthread{overflow:hidden}
+#lib .libtabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#lib .libtabs button{font:500 12px var(--mono);color:var(--t2);background:var(--bg2);border:1px solid var(--line2);border-radius:999px;padding:4px 11px;cursor:pointer}
+#lib .libtabs button.on,#lib .libtabs button:hover{color:var(--t1);border-color:var(--glow)}
+#thread .turn{margin-top:34px;scroll-margin-top:24px}
+#thread .ua{margin:10px 0 0 auto;width:fit-content;max-width:min(560px,80%);font:13px var(--sans);color:var(--mut)}
+#thread .abox{margin-top:18px;border:1px solid var(--line);border-radius:18px;padding:18px 20px;background:#0C0F16;max-width:760px}
+#thread .tstat{display:inline-block;font:500 12px var(--mono);border-radius:999px;padding:3px 10px;background:rgba(95,214,95,.12);color:#5FD65F}
+#thread .tstat.warn{background:rgba(242,181,68,.14);color:#F2B544}#thread .tstat.stop{background:rgba(255,123,114,.14);color:#FF7B72}
+#thread .tfacts{display:grid;gap:4px;margin:14px 0 6px}
+#thread .tf{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding:6px 0;min-width:0}
+#thread .tf span{font:13px var(--mono);color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+#thread .tf b{font:400 clamp(22px,3.2vw,34px)/1.1 var(--serif);letter-spacing:-.01em}#thread .tf em{font:12px var(--mono);color:var(--mut);font-style:normal;white-space:nowrap}
+#thread .texpl{margin:12px 0 6px;font-size:15px;color:#D6D3CC}
+#thread .reasons{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}#thread .reasons code{font:12px var(--mono);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--mut)}
+#thread .opts{margin-top:14px}
+#thread .showdash{margin-top:14px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;background:none;color:var(--ink);font:500 13px var(--sans);cursor:pointer}
+#thread .turn.active .showdash{display:none}
+#thread .dslot{margin-top:20px}#thread .dslot #dash .reveal{opacity:1!important;transform:none!important}
+#thread .turn.pending{opacity:.9}
+#followform.busy{opacity:.6;pointer-events:none}
+@media (max-width:900px){#lib .libtop .max{flex-wrap:wrap}#lib .libtabs{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;margin-top:6px;padding-bottom:4px}#lib .libtabs button{flex:0 0 auto}}
+@media (max-width:900px){#thread{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  #thread .rail{display:flex;flex-direction:row;padding:10px max(16px,env(safe-area-inset-left,0px));border-right:0;border-bottom:1px solid var(--line);gap:10px}
+  #thread .tcol{padding:0 16px}#thread .tmain{padding-block:16px 180px}#thread .follow{padding:12px 16px 16px}}

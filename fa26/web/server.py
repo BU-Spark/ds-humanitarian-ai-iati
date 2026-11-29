@@ -9,7 +9,11 @@ Endpoints
   GET  /              the page (static/index.html)
   GET  /data.json     library data built by build_site.py
   GET  /api/meta      dataset label, open models and routes, compare view status
-  POST /api/ask       {"question": str, "model": "default", "route": "auto"} -> {"answer", "views"}
+  POST /api/ask       {"question": str, "model": "default", "route": "auto", "thread_id": str|null}
+                      -> {"answer", "views", "thread": {"id", "turn", "standalone", "rewritten", "options"}}
+                      A follow-up (thread_id of an earlier answer) is rewritten into one standalone question first.
+  GET  /api/thread/{id}  the turns of a thread, only for the browser session that created it
+  GET  /t/{id}, /library, /library/{...}  the page (client-side routes for threads and the library overlay)
   GET  /api/health    liveness
 
 Environment (read by src/ask.py from fa26/.env, never logged or returned):
@@ -43,6 +47,7 @@ for p in (WEB, FA26 / "src"):
     sys.path.insert(0, str(p))
 
 from views import build_views  # noqa: E402
+from threads import ThreadStore, clarify_options, rewrite  # noqa: E402
 
 GRAPH_DIR = Path(os.environ.get("IATI_GRAPH_DIR") or FA26 / "benchmark" / "snapshot")
 GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL", "benchmark snapshot")
@@ -86,6 +91,21 @@ class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=MAX_QUESTION)
     model: str = "default"
     route: str = "auto"
+    thread_id: str | None = Field(default=None, max_length=40)
+
+
+THREADS = ThreadStore()
+SESSION_COOKIE = "atlas_sid"
+
+
+def session_of(request: Request, response: Response) -> str:
+    """The browser session id from the httpOnly cookie, created on first use. It never appears in URLs or answers."""
+    sid = request.cookies.get(SESSION_COOKIE)
+    if not sid or len(sid) > 64:
+        sid = secrets.token_urlsafe(18)
+        response.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="lax", secure=request.url.scheme == "https",
+                            max_age=60 * 60 * 24 * 7)
+    return sid
 
 
 @app.get("/api/health")
@@ -102,25 +122,62 @@ def meta():
 
 
 @app.post("/api/ask")
-def ask(body: AskIn):
+def ask(body: AskIn, request: Request, response: Response):
     if body.model not in OPEN_MODELS:
         raise HTTPException(423, f"model {body.model!r} is locked; open models: {list(OPEN_MODELS)}")
     try:
         eng = engine()
     except Exception as e:  # missing credentials or unreachable database: report the kind, never the values
         raise HTTPException(503, f"engine unavailable: {type(e).__name__}")
+    sid = session_of(request, response)
+    question = body.question.strip()
+    thread = THREADS.get(body.thread_id, sid) if body.thread_id else None
+    if thread is None:
+        tid, thread = THREADS.create(sid)
+    else:
+        tid = body.thread_id
+    history = [t["standalone"] for t in thread["turns"]]
+    standalone, rw_usage = question, {"in": 0, "out": 0}
+    if history:
+        try:
+            standalone, rw_usage = rewrite(eng.llm, history, question)
+        except Exception:      # the rewrite is a convenience: on failure the follow-up is asked as typed
+            standalone = question
     try:
-        answer = eng.ask(body.question.strip(), route=body.route)
+        answer = eng.ask(standalone, route=body.route)
     except ValueError as e:
         raise HTTPException(423, str(e))
+    answer["question"] = question
+    answer["standalone"] = standalone
+    answer["tokens"] = {k: answer.get("tokens", {}).get(k, 0) + rw_usage[k] for k in ("in", "out")}
     rows = eng.evidence_rows(answer, limit=None)
     views = build_views(answer, rows, eng._table)
     answer["facts"] = {k: {"value": f["value"], "evidence_n": len(f["evidence"])} for k, f in answer["facts"].items()}
-    return JSONResponse({"answer": answer, "views": views})
+    meta = {"id": tid, "standalone": standalone, "rewritten": standalone != question, "options": clarify_options(answer)}
+    meta["turn"] = len(thread["turns"]) + 1
+    out = {"answer": answer, "views": views, "thread": meta}
+    THREADS.add_turn(thread, {"question": question, "standalone": standalone, **out})
+    return JSONResponse(out, headers={k: v for k, v in response.headers.items() if k.lower() == "set-cookie"})
+
+
+@app.get("/api/thread/{thread_id}")
+def get_thread(thread_id: str, request: Request, response: Response):
+    t = THREADS.get(thread_id, session_of(request, response))
+    if t is None:
+        raise HTTPException(404, "thread not found")
+    return {"id": thread_id, "turns": [{"answer": x["answer"], "views": x["views"], "thread": x["thread"]} for x in t["turns"]]}
 
 
 @app.get("/")
 def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/t/{thread_id}")
+@app.get("/library")
+@app.get("/library/{rest:path}")
+def client_route(thread_id: str = "", rest: str = ""):
+    """Deep links are client-side routes: serve the page, the script reads the path (constraint NAV-4)."""
     return FileResponse(STATIC / "index.html")
 
 

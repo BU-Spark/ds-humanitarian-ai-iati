@@ -129,3 +129,61 @@ class ViewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+
+@unittest.skipUnless(HAVE_DEPS, "fastapi / langgraph not installed")
+class ThreadTests(unittest.TestCase):
+    """Follow-up questions: rewritten into one standalone question, threads private to the browser session."""
+    PLAN = json.dumps({"status": "answer", "tool": "count_activities", "args": {"publisher": "wfp"}})
+    ROWS = [{"key": "count", "value": 82, "evidence": ["nodes_activities.csv:row:2"]}]
+
+    def setUp(self):
+        import server
+        from ask import Engine
+        self.server = server
+        server.THREADS = server.ThreadStore()
+        rw = json.dumps({"standalone": "How many activities does Oxfam GB have?"})
+        server._engine = Engine(llm=FakeListChatModel(responses=[self.PLAN, rw, self.PLAN, self.PLAN]),
+                                run_cypher=lambda q, p=None: [dict(r) for r in self.ROWS], snapshot_dir=SNAP)
+        self.client = TestClient(server.app)
+
+    def tearDown(self):
+        self.server._engine = None
+
+    def test_first_question_starts_a_thread_without_rewrite(self):
+        r = self.client.post("/api/ask", json={"question": "How many activities does WFP have?"})
+        t = r.json()["thread"]
+        self.assertEqual((t["turn"], t["rewritten"]), (1, False))
+        self.assertEqual(t["standalone"], "How many activities does WFP have?")
+        self.assertIn("atlas_sid", r.cookies)
+        self.assertNotIn(r.cookies["atlas_sid"], json.dumps(r.json()))
+
+    def test_follow_up_is_rewritten_and_shown(self):
+        t1 = self.client.post("/api/ask", json={"question": "How many activities does WFP have?"}).json()["thread"]
+        r = self.client.post("/api/ask", json={"question": "and Oxfam GB?", "thread_id": t1["id"]}).json()
+        self.assertEqual(r["thread"]["id"], t1["id"])
+        self.assertEqual(r["thread"]["turn"], 2)
+        self.assertTrue(r["thread"]["rewritten"])
+        self.assertEqual(r["answer"]["question"], "and Oxfam GB?")
+        self.assertEqual(r["answer"]["standalone"], "How many activities does Oxfam GB have?")
+
+    def test_thread_is_private_to_its_session(self):
+        t1 = self.client.post("/api/ask", json={"question": "How many activities does WFP have?"}).json()["thread"]
+        self.assertEqual(self.client.get(f"/api/thread/{t1['id']}").status_code, 200)
+        other = TestClient(self.server.app)
+        self.assertEqual(other.get(f"/api/thread/{t1['id']}").status_code, 404)
+        r = other.post("/api/ask", json={"question": "How many activities does WFP have?", "thread_id": t1["id"]}).json()
+        self.assertNotEqual(r["thread"]["id"], t1["id"])      # a foreign thread id starts a new thread
+
+    def test_client_routes_serve_the_page(self):
+        for path in ("/t/abc123", "/library", "/library/templates/transaction_total"):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertIn("text/html", r.headers["content-type"])
+
+    def test_clarify_options(self):
+        from threads import clarify_options
+        a = {"status": "clarify", "reasons": ["organisation_scope"], "explanation": "ambiguous; candidates: GB-CHC-202918, US-EIN-23-7069110"}
+        self.assertEqual(clarify_options(a), ["GB-CHC-202918", "US-EIN-23-7069110"])
+        self.assertIn("I mean expenditure", clarify_options({"status": "clarify", "reasons": ["funding_scope"]}))
+        self.assertEqual(clarify_options({"status": "answer"}), [])

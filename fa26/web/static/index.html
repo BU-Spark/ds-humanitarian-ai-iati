@@ -242,7 +242,7 @@ footer{color:var(--t3);font-size:12px;padding-block:24px 40px;border-top:1px sol
 #gl{position:fixed;inset:0;width:100%;height:100%;z-index:0;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .8s ease,visibility 0s .8s;touch-action:pan-y;cursor:grab;display:block}
 #gl.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .8s ease}#gl:active{cursor:grabbing}
 
-#engine,#live,#engine~section,footer{position:relative;z-index:3}
+#route,#live,#libindex,footer{position:relative;z-index:3}
 #glabels{position:fixed;inset:0;z-index:1;pointer-events:none;transition:opacity .5s}#glabels.off{opacity:0}
 .glabel{position:absolute;left:0;top:0;white-space:nowrap;font:500 11.5px var(--mono);letter-spacing:.02em;color:#DCE6F5;transition:opacity .4s;margin:-30px 0 0 10px;padding:4px 9px;border:1px solid var(--line2);border-radius:999px;background:rgba(5,9,20,.62);backdrop-filter:blur(6px)}
 .glabel i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px;box-shadow:0 0 8px currentColor}
@@ -417,7 +417,129 @@ nav{position:sticky}
 .factlist{display:grid;gap:6px;margin:14px 0 6px}.factlist div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:5px 0;font-size:13px}
 .factlist span{color:var(--t2);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.factlist b{font:600 14px var(--mono)}
 
+/* ---- new route section + thread (mock): editorial styling below the hero only ---- */
+section#engine,section#engine+section{display:none}
+#route{--ink:#F3F1EC;--mut:#9AA0AB;--line:rgba(243,241,236,.12);--gold:#F2B544;--red:#E8735A;--serif:'Bodoni Moda',Didot,'Times New Roman',serif;position:relative;z-index:3;background:#06070B}
+#route .routehead{max-width:1320px;margin:0 auto;padding:90px 0 10px}
+#route .routehead .kick{font:500 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+#route .routehead h2{font:400 clamp(44px,6vw,88px)/.95 var(--serif);letter-spacing:-.03em;margin:.15em 0 .2em}
+#route .routehead h2 em{color:var(--gold)}
+#route .routehead p{color:#CFCBC3;max-width:38em;margin:0}
+#route .routepin{height:100svh;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:32px;align-items:center;max-width:1320px;margin:0 auto}
+#route .storycol{position:relative;height:72svh;display:flex;flex-direction:column;justify-content:center}
+#route .sechead{font:500 11px var(--mono);letter-spacing:.22em;color:var(--mut);text-transform:uppercase;display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px}
+#route #rcards{position:relative;flex:1}
+#route .rcard{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;opacity:0;transform:translateY(24px);transition:opacity .6s,transform .6s cubic-bezier(.2,.8,.2,1);pointer-events:none;background:none;border:0;padding:0}
+#route .rcard.on{opacity:1;transform:none}
+#route .rcard .num{font:400 110px/1 var(--serif);color:transparent;-webkit-text-stroke:1px rgba(243,241,236,.35);letter-spacing:-.04em}
+#route .rcard .kick{font:500 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+#route .rcard h3{font:500 clamp(30px,3.4vw,50px)/1.04 var(--serif);letter-spacing:-.02em;margin:.25em 0 .35em;color:var(--ink);text-wrap:balance}
+#route .rcard p{color:#CFCBC3;max-width:30em;margin:0;font-size:17px}
+#route .replay{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+#route .replay .kick{font:500 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+#route .replay button{font:500 12px var(--mono);border:1px solid var(--line);background:none;color:var(--ink);border-radius:999px;padding:7px 12px;cursor:pointer}
+#route .replay button.on{background:var(--ink);color:#000}
+#route #rreplaylabel{font:italic 400 16px var(--serif);color:#D6D3CC;min-height:1.4em;margin-top:8px}
+#route #rtiming{list-style:none;padding:0;margin:6px 0 0;font:500 12.5px var(--mono);color:var(--gold)}
+#route .mapwrap{position:relative;height:84svh;max-height:880px;border:1px solid var(--line);border-radius:22px;background:radial-gradient(900px 600px at 70% 10%,rgba(144,133,233,.10),transparent 60%),radial-gradient(700px 500px at 20% 95%,rgba(242,181,68,.07),transparent 60%),#0A0C12;overflow:hidden}
+#route .legend{position:absolute;top:14px;right:18px;font:500 11px var(--mono);color:var(--mut);display:flex;gap:14px;z-index:2}#route .legend b{color:var(--ink);font-weight:500}
+#rmap{width:100%;height:100%}
+#rmap .edges .base{fill:none;stroke-width:1.2;opacity:.18}#rmap .edges .dash{stroke-dasharray:4 6}
+#rmap .edges .lit{fill:none;stroke-width:2.2;filter:url(#rglow);opacity:.95}
+#rmap .retry{font:500 12px var(--mono);fill:#d55181;opacity:.7;text-anchor:middle}
+#rmap .st .halo{fill:var(--c);opacity:.08}#rmap .st .core{fill:#0A0C12;stroke:var(--c);stroke-width:2.4}
+#rmap .st .ic{fill:#F3F1EC;font:600 13px var(--mono);text-anchor:middle}
+#rmap .st .lb{fill:#F3F1EC;font:500 14px var(--sans);text-anchor:middle}
+#rmap .st.step .core{stroke-width:1.2;fill:#0E1118}#rmap .st.step .ic{fill:#9AA0AB}
+#rmap .st.exit .core{stroke-dasharray:3 4;fill:none}#rmap .st.exit .lb{fill:#E8735A}
+#rmap .st .badge{fill:var(--c)}
+#rmap .st.lib{cursor:pointer}#rmap .st.lib:hover .halo,#rmap .st.lib:focus .halo{opacity:.3}#rmap .st.lib:focus{outline:none}#rmap .st.lib:focus-visible .core{stroke-width:4}
+#rmap .st.step{cursor:default}
+#rmap .st.now .halo{opacity:.35}#rmap .st.now .core{fill:color-mix(in srgb,var(--c) 30%,#0A0C12)}
+#rmap .guard .dia{fill:#0A0C12;stroke:#FFE6A8;stroke-width:1.6}#rmap .guard .gl{fill:#FFE6A8;font:500 11px var(--mono);text-anchor:middle}#rmap .guard.now .dia{fill:#FFE6A8}
+#rmap .pulse{fill:#fff;opacity:0}
+#rtip{position:absolute;z-index:3;width:240px;padding:10px 12px;border-radius:12px;background:rgba(14,17,24,.92);border:1px solid rgba(243,241,236,.12);font-size:13px;line-height:1.45;opacity:0;transform:translateY(4px);transition:.2s;pointer-events:none;backdrop-filter:blur(8px);color:#F3F1EC}
+#rtip.on{opacity:1;transform:none}#rtip b{display:block;font:600 14px var(--sans)}#rtip span{color:#CFCBC3}#rtip em{display:block;margin-top:6px;font:500 11px var(--mono);color:#F2B544;font-style:normal}
+#rlibpanel{position:fixed;right:24px;bottom:24px;width:min(360px,calc(100vw - 48px));z-index:40;border-radius:18px;background:#10131B;border:1px solid rgba(243,241,236,.12);padding:18px 20px;box-shadow:0 30px 80px rgba(0,0,0,.6);display:none;color:#F3F1EC}
+#rlibpanel.open{display:block}#rlibpanel h4{font:500 26px/1.1 'Bodoni Moda',serif;margin:.2em 0}#rlibpanel .from{font:500 11px var(--mono);color:#F2B544;letter-spacing:.18em;text-transform:uppercase}
+#rlibpanel p{color:#CFCBC3;margin:.4em 0}#rlibpanel .note{font-size:12.5px;color:#9AA0AB}#rlibpanel .x{position:absolute;top:10px;right:12px;background:none;border:0;color:#9AA0AB;font-size:20px;cursor:pointer}
+/* thread */
+#thread{--ink:#F3F1EC;--mut:#9AA0AB;--line:rgba(243,241,236,.12);--gold:#F2B544;--serif:'Bodoni Moda',Didot,serif;position:fixed;inset:0;z-index:50;background:#06070B;color:var(--ink);display:grid;grid-template-columns:64px minmax(0,1fr)}
+#thread[hidden]{display:none}
+#thread .rail{border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:18px;padding-top:18px}
+#thread .rail button{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer;font-size:16px}
+#thread .tmain{position:relative;overflow-y:auto;padding-block:40px 200px}
+#thread .tcol{max-width:1080px;margin:0 auto;padding:0 24px}
+#thread .turnwrap{min-height:calc(100svh - 120px);padding-top:20px}
+#thread .qbubble{margin-left:auto;width:fit-content;max-width:min(560px,80%);background:#1A1E28;border-radius:22px;padding:12px 18px;font-size:17px}
+#thread .loadpill{display:inline-flex;align-items:center;gap:6px;margin-top:26px;padding:10px 16px;border-radius:999px;background:#12151D;box-shadow:0 0 30px rgba(156,203,255,.18);font:500 12px var(--mono);color:var(--mut)}
+#thread .loadpill i{width:6px;height:6px;border-radius:50%;background:var(--ink);animation:rtb 1s infinite}#thread .loadpill i:nth-child(2){animation-delay:.15s}#thread .loadpill i:nth-child(3){animation-delay:.3s}
+@keyframes rtb{50%{opacity:.25;transform:translateY(-2px)}}
+#thread .turn{margin-top:26px}
+#thread .ansgrid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:40px}
+#thread .headline{font:400 22px/1.55 var(--sans);margin:0}#thread .headline mark{background:rgba(242,181,68,.22);color:var(--ink);padding:1px 4px;border-radius:4px}
+#thread .srcchip{display:inline-block;margin-left:6px;font:500 12px var(--mono);border:1px solid var(--line);border-radius:999px;padding:2px 10px;text-decoration:none;vertical-align:2px;color:var(--ink)}
+#thread .bignum{font:400 clamp(48px,6vw,84px)/1 var(--serif);letter-spacing:-.03em;margin:26px 0 10px}#thread .bignum small{font:500 14px var(--mono);color:var(--mut);margin-right:10px;letter-spacing:0}
+#thread .bul{padding-left:18px;color:#D6D3CC}
+#thread .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}#thread .chips button,#thread .opts button{font:500 13px var(--sans);border:1px solid var(--line);background:#11141C;color:var(--ink);border-radius:999px;padding:8px 14px;cursor:pointer}
+#thread .srcs{border:1px solid var(--line);border-radius:18px;padding:14px;align-self:start;display:grid;gap:10px}
+#thread .src{display:grid;gap:2px;padding-bottom:10px;border-bottom:1px solid var(--line)}#thread .src b{font:500 13px var(--mono)}#thread .src span{font-size:13px;color:var(--mut)}
+#thread .showall{border:0;border-radius:999px;padding:9px;background:#1A1E28;color:var(--ink);cursor:pointer}
+#thread .turn.mini .ansgrid{grid-template-columns:1fr}#thread .turn.mini .bignum,#thread .turn.mini .bul,#thread .turn.mini .chips,#thread .turn.mini .srcs{display:none}#thread .turn.mini .headline{font-size:15px;color:var(--mut)}
+#thread .clar{border:1px solid rgba(242,181,68,.4);border-radius:18px;padding:18px 20px;background:rgba(242,181,68,.05);max-width:640px}
+#thread .kick2{font:500 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+#thread .clar p{font:400 20px/1.45 var(--serif);margin:.4em 0 .8em}#thread .opts{display:flex;gap:8px;flex-wrap:wrap}#thread .clar small{display:block;margin-top:12px;color:var(--mut)}
+#thread .follow{position:fixed;left:64px;right:0;bottom:0;padding:16px 24px 22px;background:linear-gradient(to top,#06070B 70%,transparent)}
+#thread .follow form{max-width:1080px;margin:0 auto;display:flex;gap:10px;border:1px solid var(--line);border-radius:28px;padding:14px 16px 14px 22px;background:#12151D}
+#thread .follow input{flex:1;min-width:0;background:none;border:0;color:var(--ink);font:16px var(--sans);outline:none}
+#thread .follow button{border:0;border-radius:999px;padding:8px 16px;background:var(--ink);color:#000;font:600 13px var(--sans);cursor:pointer}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.5s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+@media (max-width:900px){
+  #route .routepin{grid-template-columns:1fr;grid-template-rows:auto 1fr;gap:8px;align-items:stretch}
+  #route .storycol{height:auto;padding-top:64px}#route #rcards{min-height:230px}#route .rcard .num{font-size:44px}#route .rcard h3{font-size:24px}#route .rcard p{font-size:14.5px}
+  #route .storycol>div:last-child{display:none}#route .mapwrap{height:auto}#route .legend{display:none}
+  #thread .ansgrid{grid-template-columns:1fr}#thread{grid-template-columns:1fr}#thread .rail{display:none}#thread .follow{left:0}
+}
+@media (prefers-reduced-motion:reduce){#route *,#thread *{animation:none!important;transition:none!important}}
+
+/* skip / back pills: same pill language as the replay buttons */
+#route .secright{display:flex;align-items:center;gap:14px}
+.rpill{font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;border:1px solid rgba(243,241,236,.18);background:rgba(6,7,11,.4);color:#C9CDD5;border-radius:999px;padding:5px 11px;cursor:pointer;line-height:1.2;transition:border-color .2s,color .2s}
+.rpill:hover,.rpill:focus-visible{border-color:#F2B544;color:#F2B544;outline:none}
+#live .liverow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#live .rback{margin-right:auto}
+
+/* ---- navigation, threads, libraries index (web/src/extra.css) ---- */
+#libindex{display:none}body.libindex #libindex{display:block;padding-block:96px 40px}
+#libindex h2{margin:.3em 0 .8em}
+body.inthread{overflow:hidden}
+#lib .libtabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#lib .libtabs button{font:500 12px var(--mono);color:var(--t2);background:var(--bg2);border:1px solid var(--line2);border-radius:999px;padding:4px 11px;cursor:pointer}
+#lib .libtabs button.on,#lib .libtabs button:hover{color:var(--t1);border-color:var(--glow)}
+#thread .turn{margin-top:34px;scroll-margin-top:24px}
+#thread .ua{margin:10px 0 0 auto;width:fit-content;max-width:min(560px,80%);font:13px var(--sans);color:var(--mut)}
+#thread .abox{margin-top:18px;border:1px solid var(--line);border-radius:18px;padding:18px 20px;background:#0C0F16;max-width:760px}
+#thread .tstat{display:inline-block;font:500 12px var(--mono);border-radius:999px;padding:3px 10px;background:rgba(95,214,95,.12);color:#5FD65F}
+#thread .tstat.warn{background:rgba(242,181,68,.14);color:#F2B544}#thread .tstat.stop{background:rgba(255,123,114,.14);color:#FF7B72}
+#thread .tfacts{display:grid;gap:4px;margin:14px 0 6px}
+#thread .tf{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding:6px 0;min-width:0}
+#thread .tf span{font:13px var(--mono);color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+#thread .tf b{font:400 clamp(22px,3.2vw,34px)/1.1 var(--serif);letter-spacing:-.01em}#thread .tf em{font:12px var(--mono);color:var(--mut);font-style:normal;white-space:nowrap}
+#thread .texpl{margin:12px 0 6px;font-size:15px;color:#D6D3CC}
+#thread .reasons{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}#thread .reasons code{font:12px var(--mono);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--mut)}
+#thread .opts{margin-top:14px}
+#thread .showdash{margin-top:14px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;background:none;color:var(--ink);font:500 13px var(--sans);cursor:pointer}
+#thread .turn.active .showdash{display:none}
+#thread .dslot{margin-top:20px}#thread .dslot #dash .reveal{opacity:1!important;transform:none!important}
+#thread .turn.pending{opacity:.9}
+#followform.busy{opacity:.6;pointer-events:none}
+@media (max-width:900px){#lib .libtop .max{flex-wrap:wrap}#lib .libtabs{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;margin-top:6px;padding-bottom:4px}#lib .libtabs button{flex:0 0 auto}}
+@media (max-width:900px){#thread{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  #thread .rail{display:flex;flex-direction:row;padding:10px max(16px,env(safe-area-inset-left,0px));border-right:0;border-bottom:1px solid var(--line);gap:10px}
+  #thread .tcol{padding:0 16px}#thread .tmain{padding-block:16px 180px}#thread .follow{padding:12px 16px 16px}}
+
 </style>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..700&display=swap" rel="stylesheet">
 </head>
 <body>
 
@@ -425,7 +547,7 @@ nav{position:sticky}
   <a class="logo" href="#top" style="text-decoration:none;color:inherit"><i></i>IATI Atlas</a>
   <div class="navlinks" id="navlinks">
     <a href="#top" data-sec="top">Overview</a>
-    <a href="#engine" data-sec="engine">How it works</a>
+    <a href="#route" data-sec="route">How it works</a>
     <a href="#live" data-sec="live">Live answer</a>
     <button id="libbtn" aria-haspopup="true" aria-expanded="false">Libraries ▾</button>
     <div class="menu" id="libmenu" hidden></div>
@@ -445,7 +567,7 @@ nav{position:sticky}
       <button class="btn" type="submit">Ask</button>
     </form>
     <p class="askmsg" id="askmsg" aria-live="polite"></p>
-    <div class="hbtns"><a class="btn ghost" href="#engine">See how it works ↓</a><button class="btn ghost" data-lib="templates" id="browseBtn">Browse templates</button></div>
+    <div class="hbtns"><a class="btn ghost" href="#route">See how it works ↓</a><button class="btn ghost" data-lib="templates" id="browseBtn">Browse templates</button></div>
     <div class="stats">
       <div><span>Activities</span><b id="stA">0</b></div>
       <div><span>Graph nodes</span><b id="stN">0</b></div>
@@ -457,23 +579,26 @@ nav{position:sticky}
 <div class="scrollcue"><a href="#hotspots">scroll<i></i></a></div>
 </header>
 <section class="hotspots" id="hotspots" aria-label="Activity hotspots"></section>
-<section class="intro gut" id="engine"><div class="max">
-  <div class="kicker">Under the hood</div>
-  <h2 class="h2big">Follow one question <em>through the engine</em>.</h2>
-  <p class="lead">Scroll to watch a real benchmark question move through each module. Click any station to open its library: every template, tool, alias group, check and graph label, as it exists in the repository.</p>
-  <div class="mods" id="mods"></div>
-</div></section>
-
-<section class="gut"><div class="max story">
-  <div class="stage">
-    <div class="mapbox">
-      <svg id="map" viewBox="0 0 620 560" preserveAspectRatio="xMidYMid meet" aria-label="Engine map"></svg>
-      <div class="hint">click a station to open its library</div>
+<section class="gut" id="libindex" aria-label="Libraries"><div class="max"><div class="kicker">Libraries</div><h2>Everything the engine runs on</h2><div class="mods" id="libindexgrid"></div></div></section>
+<section id="route" class="gut">
+  <div class="routehead"><div class="kick">How it works</div><h2>Every answer, <em>earned.</em></h2><p>Follow a question along the route. Stations with a corner badge open their library; guards and exits show where the engine asks back instead of guessing.</p></div>
+  <div class="routepin">
+    <div class="storycol">
+      <div class="sechead"><span>The route</span><span class="secright"><span id="rstepno">01 / 10</span><button type="button" class="rpill" id="rskip" aria-label="Skip the route walkthrough and go to Live answer">Skip <span aria-hidden="true">↓</span></button></span></div>
+      <div id="rcards"></div>
+      <div>
+        <div class="replay"><span class="kick">Replay a real question</span><button data-replay="q12">Oxfam America spend</button><button data-replay="cmp">Compare spending</button><button id="rbackstory">Back to story</button></div>
+        <div id="rreplaylabel"></div><ul id="rtiming"></ul>
+      </div>
     </div>
-    <div class="inset"><div class="ttl"><span id="insT"></span><span id="insS"></span></div><div id="ins"></div></div>
+    <div class="mapwrap">
+      <div class="legend"><span><b>&#9673;</b> library</span><span><b>&#9675;</b> step</span><span><b>&#9670;</b> guard</span><span><b>&#9676;</b> exit</span></div>
+      <svg id="rmap" viewBox="0 30 1000 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Question answering route"></svg>
+      <div id="rtip" role="tooltip"></div>
+    </div>
   </div>
-  <div class="steps" id="steps"></div>
-</div></section>
+</section>
+
 <section class="live gut" id="live"><div class="max">
   <div class="reveal">
     <div class="liverow"><div class="kicker">Live answer</div>
@@ -486,6 +611,7 @@ nav{position:sticky}
     <p class="sub" id="liveq"></p>
     <div class="exrow" id="exrow"></div>
   </div>
+  <div id="dashhome" hidden></div><div id="dash">
   <div class="poster reveal" id="poster" hidden>
     <div class="pbg" id="posterBg" aria-hidden="true"></div>
     <div class="pgrain" aria-hidden="true"></div>
@@ -529,9 +655,10 @@ nav{position:sticky}
       <div class="rowsbox"><table class="rows"><thead><tr><th>Evidence id</th><th>Country</th><th>Date</th><th class="n">Value</th></tr></thead><tbody id="d-rows"></tbody></table></div>
     </div>
   </div>
+  </div>
   <div class="cta reveal">
     <h2>Every number, traceable to a row.</h2>
-    <div class="hbtns"><button class="btn" data-lib="templates">Explore the libraries</button><a class="btn ghost" href="#engine">Replay the walkthrough ↑</a><a class="btn ghost" href="#top">Back to top</a></div>
+    <div class="hbtns"><button class="btn" data-lib="templates">Explore the libraries</button><a class="btn ghost" href="#route">Replay the walkthrough ↑</a><a class="btn ghost" href="#top">Back to top</a></div>
   </div>
 </div></section>
 
@@ -547,6 +674,14 @@ nav{position:sticky}
   <div class="libbody gut"><div class="max" id="libbody"></div></div>
 </div>
 
-<script type="module" src="app.js"></script>
+<div id="rlibpanel" role="dialog" aria-label="Station"><button class="x" aria-label="Close">&times;</button><div class="from"></div><h4></h4><p></p><div class="note"></div></div>
+<div id="thread" hidden>
+  <nav class="rail" aria-label="Thread"><button id="closethread" type="button" aria-label="Back to Atlas" title="Back to Atlas">&larr;</button><button id="newthread" type="button" aria-label="New question" title="New question">&#9998;</button></nav>
+  <main class="tmain"><div class="tcol" id="turns"></div></main>
+  <div class="follow"><form id="followform" autocomplete="off"><input id="followin" maxlength="500" placeholder="Ask a follow-up, for example: and for WFP?" aria-label="Follow-up question"><button type="submit">Ask</button></form></div>
+</div>
+
+<script type="module" src="/app.js"></script>
+<script type="module" src="/vendor/atlas-route.js"></script>
 </body>
 </html>

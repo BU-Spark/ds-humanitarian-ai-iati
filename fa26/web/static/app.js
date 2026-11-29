@@ -1,7 +1,7 @@
-import {mountGlobe} from './vendor/atlas-globe.js';
-import {NumberFlow,defineNumberFlow,ShaderMount,grainGradientFragmentShader,GrainGradientShapes,getShaderColorFromString,getShaderNoiseTexture,ShaderFitOptions,Splitting} from './vendor/poster-libs.js';
+import {mountGlobe} from '/vendor/atlas-globe.js';
+import {NumberFlow,defineNumberFlow,ShaderMount,grainGradientFragmentShader,GrainGradientShapes,getShaderColorFromString,getShaderNoiseTexture,ShaderFitOptions,Splitting} from '/vendor/poster-libs.js';
 if(!customElements.get('number-flow'))defineNumberFlow('number-flow',NumberFlow);
-const D=await (await fetch('data.json')).json();
+const D=await (await fetch('/data.json')).json();
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -10,112 +10,9 @@ const NS='http://www.w3.org/2000/svg';
 const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e;};
 const wait=ms=>new Promise(r=>setTimeout(r,RM?0:ms));
 const CATS={'activities':['Activities','var(--c-act)'],'organisations':['Organisations','var(--c-org)'],'money':['Money','var(--c-money)'],'composable counts (benchmark v2)':['Composable counts','var(--c-count)']};
-const MODS=[['planner',3,'calls max per question','Planner'],['resolver',D.groups.length,'alias groups','Resolver'],['templates',D.templates.length,'Cypher templates','Templates'],
-  ['tools',D.tools.length,'retrieval tools','Tools'],['checks',4,'output checks','Checks'],['schema',Object.values(D.schema.nodes).filter(v=>v).length,'node labels with data','Graph']];
-$('#mods').innerHTML=MODS.map(([k,n,s,t])=>`<button class="mod" data-lib="${k}"><span>${t}</span><b>${n}</b><span>${s}</span></button>`).join('');
-const ST={
-  question:{x:70,y:80,ic:'Q',nm:'Question'},
-  planner:{x:230,y:80,ic:'LLM',nm:'Planner',lib:'planner'},
-  resolver:{x:400,y:80,ic:'ID',nm:'Resolver',lib:'resolver'},
-  templates:{x:130,y:240,ic:'21',nm:'Templates',lib:'templates'},
-  tools:{x:310,y:240,ic:'5',nm:'Retrieval tools',lib:'tools'},
-  free:{x:490,y:240,ic:'{ }',nm:'Free Cypher',lib:'checks',sub:'guard'},
-  graph:{x:310,y:375,ic:'DB',nm:'Neo4j graph',lib:'schema'},
-  checks:{x:180,y:495,ic:'✓',nm:'Checks',lib:'checks'},
-  answer:{x:450,y:495,ic:'=',nm:'Answer'}};
-const EDGES=[['question','planner'],['planner','resolver'],['resolver','templates'],['resolver','tools'],['resolver','free'],
-  ['templates','graph'],['tools','graph'],['free','graph'],['graph','checks'],['checks','answer']];
-const map=$('#map');
-const SC={question:'#9CCBFF',planner:'#9085e9',resolver:'#d95926',templates:'#3987e5',tools:'#199e70',free:'#c98500',graph:'#0ca30c',checks:'#d55181',answer:'#F2B544'};
-const defs=el('defs',{},map);
-{const f=el('filter',{id:'glow',x:'-50%',y:'-50%',width:'200%',height:'200%'},defs);el('feGaussianBlur',{stdDeviation:3.2,result:'b'},f);
- const m=el('feMerge',{},f);el('feMergeNode',{in:'b'},m);el('feMergeNode',{in:'SourceGraphic'},m);}
-Object.entries(SC).forEach(([k,c])=>{const g=el('radialGradient',{id:'sg-'+k,cx:'35%',cy:'30%',r:'75%'},defs);
-  el('stop',{offset:0,'stop-color':'#ffffff','stop-opacity':.55},g);el('stop',{offset:.35,'stop-color':c},g);el('stop',{offset:1,'stop-color':c,'stop-opacity':.35},g);
-  const h=el('radialGradient',{id:'hg-'+k},defs);el('stop',{offset:0,'stop-color':c,'stop-opacity':.45},h);el('stop',{offset:1,'stop-color':c,'stop-opacity':0},h);});
-const curve=(a,b)=>{const A=ST[a],B=ST[b];if(A.y===B.y)return `M${A.x},${A.y}L${B.x},${B.y}`;const my=(A.y+B.y)/2;return `M${A.x},${A.y}C${A.x},${my} ${B.x},${my} ${B.x},${B.y}`;};
-const grad=(id,a,b,ca,cb)=>{const g=el('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:ST[a].x,y1:ST[a].y,x2:ST[b].x,y2:ST[b].y},defs);
-  el('stop',{offset:0,'stop-color':ca},g);el('stop',{offset:1,'stop-color':cb},g);return `url(#${id})`;};
-const edgeEls={};
-EDGES.forEach(([a,b],i)=>{edgeEls[a+'>'+b]=el('path',{d:curve(a,b),class:'edge',stroke:grad('eg'+i,a,b,SC[a],SC[b])},map);});
-edgeEls['checks>planner']=el('path',{d:`M${ST.checks.x-30},${ST.checks.y}C30,${ST.checks.y} 20,${ST.planner.y+60} ${ST.planner.x-28},${ST.planner.y+14}`,class:'edge retry',stroke:grad('egr','checks','planner',SC.checks,SC.planner)},map);
-el('text',{x:34,y:300,'font-size':10.5,fill:'#d55181',transform:'rotate(-90 34 300)','text-anchor':'middle'},map).textContent='retry, max 2';
-const stEls={};
-Object.entries(ST).forEach(([k,s])=>{const c=SC[k];const g=el('g',{class:'st',tabindex:s.lib?0:-1,role:s.lib?'button':'img','aria-label':s.nm},map);
-  el('circle',{cx:s.x,cy:s.y,r:48,class:'halo',fill:`url(#hg-${k})`},g);
-  el('circle',{cx:s.x,cy:s.y,r:30,class:'ring',stroke:c},g);
-  el('circle',{cx:s.x,cy:s.y,r:26,class:'core',fill:`url(#sg-${k})`,stroke:c},g);
-  const o=el('g',{class:'orbit'},g);el('circle',{cx:s.x+36,cy:s.y,r:2.6,fill:c},o);el('circle',{cx:s.x-36,cy:s.y,r:1.6,fill:'#fff','fill-opacity':.7},o);
-  if(!RM)el('animateTransform',{attributeName:'transform',type:'rotate',from:`0 ${s.x} ${s.y}`,to:`360 ${s.x} ${s.y}`,dur:'6s',repeatCount:'indefinite'},o);
-  el('text',{x:s.x,y:s.y+4,class:'ic'},g).textContent=s.ic;el('text',{x:s.x,y:s.y+50,class:'nm'},g).textContent=s.nm;
-  if(s.lib){g.addEventListener('click',()=>openLib(s.lib,g,s.sub));g.addEventListener('keydown',e=>{if(e.key==='Enter')openLib(s.lib,g,s.sub);});}
-  stEls[k]=g;});
-const packetG=el('g',{id:'packet'},map);
-const comet=[...Array(7)].map((_,i)=>el('circle',{r:Math.max(5-i*.6,1.2),cx:ST.question.x,cy:ST.question.y,'fill-opacity':1-i*.13,filter:i===0?'url(#glow)':''},packetG));
-const packet={setAttribute(k,v){comet[0].setAttribute(k,v);}};
-let hist=[];
-(function trailLoop(){const x=+comet[0].getAttribute('cx'),y=+comet[0].getAttribute('cy');hist.unshift([x,y]);hist=hist.slice(0,7*3);
-  for(let i=1;i<comet.length;i++){const p=hist[Math.min(i*3,hist.length-1)];comet[i].setAttribute('cx',p[0]);comet[i].setAttribute('cy',p[1]);}
-  if(!RM)requestAnimationFrame(trailLoop);})();
-
-const PATH=['question','planner','resolver','templates','graph','checks','answer'];
-let cur=0;
-function setStation(i){
-  const prev=cur;cur=i;
-  PATH.forEach((k,j)=>{stEls[k].classList.toggle('on',j===i);stEls[k].classList.toggle('done',j<i);});
-  Object.values(edgeEls).forEach(e=>e.classList.remove('lit'));
-  for(let j=1;j<=i;j++){const e=edgeEls[PATH[j-1]+'>'+PATH[j]];e&&e.classList.add('lit');}
-  if(i===5)edgeEls['checks>planner'].classList.add('lit');
-  if(i===3){['tools','free'].forEach(k=>stEls[k].classList.add('done'));}
-  const e=edgeEls[PATH[Math.max(i-1,0)]+'>'+PATH[i]];
-  if(e&&i>prev&&!RM){const L=e.getTotalLength(),t0=performance.now();
-    const f=now=>{const p=Math.min((now-t0)/700,1),pt=e.getPointAtLength(L*p);packet.setAttribute('cx',pt.x);packet.setAttribute('cy',pt.y);if(p<1)requestAnimationFrame(f);};requestAnimationFrame(f);}
-  else{packet.setAttribute('cx',ST[PATH[i]].x);packet.setAttribute('cy',ST[PATH[i]].y);}
-}
-const Q12=D.templates.find(t=>t.name==='transaction_total').bench.find(b=>b.id==='Q12');
-const R12=D.results.Q12;
-const oxf=D.demos['Oxfam'];
-const STEPS=[
- {k:'question',t:'A question arrives',p:`Plain English, no query syntax. For example: "${esc(Q12.q)}"`,
-  ins:()=>typeInto(`<span class="s">"${esc(Q12.q)}"</span>`),it:'input',is:'example question'},
- {k:'planner',t:'The planner chooses a tool',p:'One LLM call returns a JSON plan: a status, a tool name and its arguments. It may instead clarify or abstain with one of 17 reason codes. It never writes the numbers itself.',lib:'planner',
-  ins:()=>typeInto(`{<span class="k">"status"</span>: <span class="s">"answer"</span>,\n <span class="k">"tool"</span>: <span class="s">"transaction_total"</span>,\n <span class="k">"args"</span>: {<span class="k">"publisher"</span>: <span class="s">"oxfamus"</span>, <span class="k">"type_code"</span>: <span class="s">"4"</span>, <span class="k">"currency"</span>: <span class="s">"USD"</span>}}`),it:'plan (JSON)',is:'1 LLM call'},
- {k:'resolver',t:'Names become identifiers',p:`The same organisation can appear under several refs. <b>${D.groups.length} curated alias groups</b> map loose names to every ref they cover; anything else falls back to scored name search. Typing "Oxfam" alone matches ${oxf.n} identifiers, which is why the planner asks which one.`,lib:'resolver',
-  ins:()=>{const refs=oxf.refs.slice(0,19);return `<div class="chips">`+refs.map((r,i)=>`<span class="chip ${r==='US-EIN-23-7069110'||r==='GB-CHC-202918'?'hl':''}" style="animation-delay:${i*45}ms">${esc(r)}</span>`).join('')+`</div>`},it:'resolve("Oxfam")',is:`${oxf.n} refs · alias:OXFAM_FAMILY`},
- {k:'templates',t:`${D.templates.length} tested templates`,p:'When a template fits, the arguments fill named parameters, so user text never enters the Cypher. Every template returns the same three columns: key, value and evidence. Five retrieval tools and a guarded free-Cypher path cover what templates do not.',lib:'templates',
-  ins:()=>`<div class="tiles">`+D.templates.map((t,i)=>`<div class="${t.name==='transaction_total'?'hl':''}" style="animation-delay:${i*35}ms">${esc(t.name)}</div>`).join('')+`</div>`,it:'templates.TOOLS',is:'transaction_total selected'},
- {k:'graph',t:'The graph does the arithmetic',p:`The query runs on Neo4j over <b>${D.expected_counts.nodes.toLocaleString()}</b> nodes. Money sums exact integer cents and divides by 100 once, so totals never drift.`,lib:'schema',
-  ins:()=>pathSvg(['Activity','HAS_TRANSACTION','Transaction'],{Activity:D.schema.nodes.Activity,Transaction:D.schema.nodes.Transaction}),it:'MATCH path',is:'Activity → Transaction'},
- {k:'checks',t:'Checks before anything is shown',p:'Evidence ids must be real snapshot rows, a single value carries the key count, total or date, and reason codes must come from the fixed list. A failure goes back to the planner, at most twice.',lib:'checks',
-  ins:()=>`<div class="ticks">${['evidence ids are snapshot rows (31 cited)','scalar key is "total"','no reason code needed (status answer)'].map((s,i)=>`<div class="tick" style="animation-delay:${i*260}ms"><i>✓</i>${s}</div>`).join('')}</div>`,it:'contract.py',is:'0 retries'},
- {k:'answer',t:'An answer with receipts',p:`<b>${R12.rows[0].value} USD</b>, citing ${R12.rows[0].evidence} source rows. The dashboard below breaks it down by programme, country and year.`,
-  ins:()=>`<div class="bigval">USD ${R12.rows[0].value}</div><div style="color:var(--t3);font:12px var(--mono);margin-top:6px">${R12.rows[0].evidence} evidence rows</div>`,it:'answer',is:'status: answer'}];
-$('#steps').innerHTML=STEPS.map((s,i)=>`<div class="step" data-i="${i}"><div class="no">${String(i+1).padStart(2,'0')} / ${String(STEPS.length).padStart(2,'0')}</div><h3>${s.t}</h3><p>${s.p}</p>${s.k==='answer'?`<a class="open" href="#live" style="text-decoration:none;color:inherit">See the full answer dashboard <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M6 13l6 6 6-6"/></svg></a>`:''}${s.lib?`<button class="open" data-lib="${s.lib}">Open ${s.lib==='schema'?'graph schema':s.lib} library <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`:''}</div>`).join('');
-
-let typer=0;
-function typeInto(html){const id=++typer;setTimeout(()=>{const box=$('#ins .typed');if(!box)return;
-  if(RM){box.innerHTML=html;return;}
-  const parts=html.split(/(<[^>]+>)/);let out='',pi=0,ci=0;
-  (function tick(){if(id!==typer)return;if(pi>=parts.length){box.innerHTML=out;return;}
-    const p=parts[pi];if(p.startsWith('<')){out+=p;pi++;return tick();}
-    ci+=2;box.innerHTML=out+p.slice(0,ci)+'<span style="color:var(--glow)">▍</span>';if(ci>=p.length){out+=p;pi++;ci=0;}setTimeout(tick,16);})();},10);
-  return '<div class="typed"></div>';}
-function pathSvg(parts,counts){const w=520;let x=40;let s=`<svg viewBox="0 0 ${w} 110"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#5BA8FF"/></marker></defs>`;
-  const n1=60,n2=460;s+=`<line x1="${n1+34}" y1="48" x2="${n2-34}" y2="48" stroke="#5BA8FF" stroke-width="2" stroke-dasharray="4 6" marker-end="url(#ah)"><animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1s" repeatCount="indefinite"/></line>`;
-  s+=`<text x="${(n1+n2)/2}" y="40" text-anchor="middle" style="font:11px var(--mono);fill:#A9B4C4">:${parts[1]}</text>`;
-  [[n1,parts[0],'#3987e5'],[n2,parts[2],'#199e70']].forEach(([cx,l,c])=>{s+=`<circle cx="${cx}" cy="48" r="30" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width="2"/><text x="${cx}" y="52" text-anchor="middle" style="font:600 11px var(--sans);fill:#EEF2F8">${l}</text><text x="${cx}" y="98" text-anchor="middle" style="font:11px var(--mono);fill:#6B7789">${counts[l].toLocaleString()} rows</text>`;});
-  return s+'</svg>';}
-
-function showStep(i){const s=STEPS[i];document.querySelectorAll('.step').forEach(n=>n.classList.toggle('on',+n.dataset.i===i));
-  setStation(PATH.indexOf(s.k));$('#insT').textContent=s.it;$('#insS').textContent=s.is;
-  $('#ins').innerHTML=`<div class="ins">${s.ins()}</div>`;}
-let active=-1;
-const io=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){const i=+e.target.dataset.i;if(i!==active){active=i;showStep(i);}}});},{rootMargin:'-45% 0px -45% 0px'});
-document.querySelectorAll('.step').forEach(n=>io.observe(n));
-showStep(0);active=0;
 const lib=$('#lib'),body=$('#libbody');let origin=null,trail=[];
 const TITLES={planner:'Planner',resolver:'Resolver',templates:'Templates',tools:'Retrieval tools',checks:'Checks and guard',schema:'Graph schema'};
-document.addEventListener('click',e=>{const b=e.target.closest('[data-lib]');if(b&&!lib.contains(b))openLib(b.dataset.lib,b,b.dataset.detail);});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-lib]');if(b&&!lib.contains(b))openOverlay(b.dataset.lib,b.dataset.detail,b);});
 function openLib(key,src,sub){origin=src;trail=[];lib.hidden=false;document.body.style.overflow='hidden';
   const r=src.getBoundingClientRect(),ox=r.left+r.width/2,oy=r.top+r.height/2;
   lib.style.transformOrigin=`${ox}px ${oy}px`;
@@ -123,9 +20,9 @@ function openLib(key,src,sub){origin=src;trail=[];lib.hidden=false;document.body
   renderLib(key);if(sub)renderDetail(key,sub);lib.scrollTop=0;$('#close').focus();}
 function closeLib(){const fin=()=>{lib.hidden=true;document.body.style.overflow='';origin&&origin.focus&&origin.focus();};
   if(RM)return fin();lib.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],{duration:220,easing:'ease-in'}).onfinish=fin;}
-$('#close').onclick=closeLib;addEventListener('keydown',e=>{if(e.key==='Escape'&&!lib.hidden){trail.length>1?renderLib(trail[0]):closeLib();}});
+$('#close').onclick=()=>closeOverlay();addEventListener('keydown',e=>{if(e.key==='Escape'&&!lib.hidden){closeOverlay();}});
 function crumbs(){$('#crumbs').innerHTML=`<button data-c="-1">Engine</button><span>/</span>`+trail.map((t,i)=>i<trail.length-1?`<button data-c="${i}">${esc(i?t:TITLES[t])}</button><span>/</span>`:`<b>${esc(i?t:TITLES[t])}</b>`).join('');
-  $('#crumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>{const c=+b.dataset.c;c<0?closeLib():renderLib(trail[0]);});}
+  $('#crumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>{const c=+b.dataset.c;c<0?closeOverlay():(renderLib(trail[0]),moveInOverlay(trail[0]));});}
 function renderLib(key){trail=[key];crumbs();body.innerHTML='';LIB[key]();lib.scrollTop=0;}
 function renderDetail(key,id){trail=[key,id];crumbs();body.innerHTML='';DET[key](id);lib.scrollTop=0;}
 const head=(k,t,p)=>`<div class="libhead"><div class="kicker">${k}</div><h2>${t}</h2><p>${p}</p></div>`;
@@ -339,7 +236,7 @@ document.querySelectorAll('.stats [data-count]').forEach(countUp);
       <p><span class="num">${fmtN(n)} activities</span> in this snapshot. ${ls.length>1?`Reported by ${ls.length} publishers.`:ls.length?`Reported by ${X(ls[0].publisher)}.`:''}</p>
       <div class="bars">${ls.map(l=>`<div><span>${X(l.publisher)}</span><i style="width:${Math.max(6,100*l.activities/mx)}%;background:${PUBC[l.publisher]||'#9CCBFF'};color:${PUBC[l.publisher]||'#9CCBFF'}"></i><b>${fmtN(l.activities)}</b></div>`).join('')}</div></div></div>`;}).join('');
   let G;
-  try{const pts=new Int16Array(await (await fetch('globe-pts.bin')).arrayBuffer());G=mountGlobe({canvas:cv,data:G0,pts,labelsEl:lab,avoid:document.querySelector('.hero .max>div:first-child'),topInset:(document.querySelector('nav')||{}).offsetHeight||64});window.__atlasGlobe=G;}catch(e){hsec.hidden=true;return;}
+  try{const pts=new Int16Array(await (await fetch('/globe-pts.bin')).arrayBuffer());G=mountGlobe({canvas:cv,data:G0,pts,labelsEl:lab,avoid:document.querySelector('.hero .max>div:first-child'),topInset:(document.querySelector('nav')||{}).offsetHeight||64});window.__atlasGlobe=G;}catch(e){hsec.hidden=true;return;}
   const steps=[...hsec.querySelectorAll('.hs')];let cur,act;
   const settled=card=>()=>{const b=card.getBoundingClientRect();if(innerWidth<=920){const bot=innerHeight*.92;return {left:b.left,right:b.right,top:bot-card.offsetHeight,bottom:bot};}const mid=innerHeight/2;return {left:b.left,right:b.right,top:mid-card.offsetHeight/2,bottom:mid+card.offsetHeight/2};};
   function onScroll(){const on=hsec.getBoundingClientRect().bottom>innerHeight*.25;
@@ -544,6 +441,7 @@ let liveOK=false;
 async function submitAsk(q){if(!q||q.length<3)return;
   if(!liveOK){msg.textContent='Live questions are available when the answer service is connected. Showing a benchmark example.';
     const hit=Object.values(EX).find(e=>e.answer.question.toLowerCase()===q.toLowerCase());renderAll(hit||EX[exampleId]);document.getElementById('live').scrollIntoView();return;}
+  typing=false;enterThread(true);followUp(q);return;
   msg.textContent='Thinking…';form.classList.add('busy');
   try{const res=await API.ask({question:q});res.answer.question=q;renderAll(res);msg.textContent='';document.getElementById('live').scrollIntoView();}
   catch(e){msg.textContent='The answer service returned an error: '+e.message;}
@@ -572,3 +470,199 @@ lm.innerHTML=LM.map(([k,t,s])=>`<button data-lib="${k}">${t}<span>${s}</span></b
 lb.onclick=e=>{e.stopPropagation();lm.hidden=!lm.hidden;lb.setAttribute('aria-expanded',!lm.hidden);};
 document.addEventListener('click',e=>{if(!lm.hidden&&!lm.contains(e.target)&&e.target!==lb){lm.hidden=true;lb.setAttribute('aria-expanded','false');}});
 lm.addEventListener('click',()=>{lm.hidden=true;});
+
+
+/* ================= navigation and threads (constraints/navigation NAV-1..5) =================
+   One base page (home, a thread, or the libraries index), at most one overlay (the library), and history that
+   matches what the user sees: only opening an overlay, entering a thread and leaving a thread push an entry;
+   every close path is one Back. This block runs in the same module scope as the code above (assemble.py). */
+history.scrollRestoration = 'manual';
+const NAV = {base: 'home', overlay: null, thread: null};
+const ALIAS = {guards: 'checks', guard: 'checks', retrieval: 'tools', graph: 'schema', neo4j: 'schema'};
+const libKey = k => (LIB[k] ? k : ALIAS[k] && LIB[ALIAS[k]] ? ALIAS[k] : null);
+const libPath = (k, sub) => '/library/' + k + (sub ? '/' + encodeURIComponent(sub) : '');
+const threadEl = document.getElementById('thread'), turnsEl = document.getElementById('turns');
+const dash = document.getElementById('dash'), dashHome = document.getElementById('dashhome');
+lib.setAttribute('role', 'dialog'); lib.setAttribute('aria-modal', 'true'); lib.setAttribute('aria-label', 'Library');
+let overlayPushed = false, savedY = 0;
+
+function setInert(on) {
+  [...document.body.children].forEach(n => {
+    if (n === lib || n.tagName === 'SCRIPT') return;
+    on ? n.setAttribute('inert', '') : n.removeAttribute('inert');
+  });
+}
+function showOverlay(k, sub, src) {
+  savedY = scrollY;
+  if (lib.hidden) openLib(k, src || document.getElementById('close'), sub); else { renderLib(k); if (sub) renderDetail(k, sub); }
+  NAV.overlay = {key: k, sub: sub || null}; setInert(true); libTabs();
+}
+function hideOverlay() {
+  if (lib.hidden && !NAV.overlay) return;
+  NAV.overlay = null; setInert(false); closeLib();
+  const y = savedY, to = () => scrollTo({top: y, behavior: 'instant'});
+  requestAnimationFrame(to); setTimeout(to, 300);   // again after the pinned route re-measures (NAV-5)
+}
+/* open: push one entry; moves inside the overlay replace it */
+function openOverlay(k, sub, src) {
+  k = libKey(k); if (!k) return;
+  const st = {ov: {key: k, sub: sub || null}, base: NAV.base, t: NAV.thread};
+  if (NAV.overlay) history.replaceState(st, '', libPath(k, sub)); else { history.pushState(st, '', libPath(k, sub)); overlayPushed = true; }
+  showOverlay(k, sub, src);
+}
+function moveInOverlay(k, sub) {
+  NAV.overlay = {key: k, sub: sub || null};
+  history.replaceState({ov: NAV.overlay, base: NAV.base, t: NAV.thread}, '', libPath(k, sub));
+}
+/* every close path: Esc, the close button, the first crumb */
+function closeOverlay() {
+  if (!NAV.overlay) return;
+  if (overlayPushed) { overlayPushed = false; history.back(); return; }
+  history.replaceState({base: NAV.base, t: NAV.thread}, '', baseUrl()); hideOverlay();   // cold deep link: no entry to go back to
+}
+const baseUrl = () => NAV.base === 'thread' && NAV.thread ? '/t/' + NAV.thread : NAV.base === 'library-index' ? '/library' : '/';
+
+
+/* the library's close button, Esc and crumbs call closeOverlay / moveInOverlay (patched in assemble.py) */
+window.addEventListener('atlas:openlib', e => openOverlay(e.detail.key, e.detail.sub, e.detail.src));
+const _renderDetail = renderDetail;
+renderDetail = function (k, id) { _renderDetail(k, id); if (NAV.overlay) moveInOverlay(k, id); };
+/* library switcher inside the overlay: moves, not new history entries */
+function libTabs() {
+  let bar = document.getElementById('libtabs');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'libtabs'; bar.className = 'libtabs'; $('#crumbs').after(bar); }
+  bar.innerHTML = Object.keys(TITLES).map(k => `<button type="button" data-overlay-link data-k="${k}" class="${NAV.overlay && NAV.overlay.key === k ? 'on' : ''}">${esc(TITLES[k])}</button>`).join('');
+  bar.querySelectorAll('button').forEach(b => b.onclick = () => { renderLib(b.dataset.k); moveInOverlay(b.dataset.k); libTabs(); });
+}
+
+/* ---------------- bases: home, thread, libraries index ---------------- */
+function showBase(base, tid) {
+  NAV.base = base; NAV.thread = base === 'thread' ? tid : null;
+  document.body.classList.toggle('inthread', base === 'thread');
+  document.body.classList.toggle('libindex', base === 'library-index');
+  threadEl.hidden = base !== 'thread';
+  if (base !== 'thread') { dashHome.after(dash); dash.hidden = false; renderAll(CUR_HOME || EX[exampleId]); }
+}
+let CUR_HOME = null;
+addEventListener('popstate', e => {
+  const s = e.state || {};
+  if (s.ov) { if (s.base && s.base !== NAV.base) restoreBase(s); showOverlay(s.ov.key, s.ov.sub); overlayPushed = true; return; }
+  if (NAV.overlay) hideOverlay();
+  overlayPushed = false;
+  restoreBase(s);
+});
+function restoreBase(s) {
+  const base = s.base || (location.pathname.startsWith('/t/') ? 'thread' : location.pathname.startsWith('/library') ? 'library-index' : 'home');
+  const tid = s.t || (base === 'thread' ? location.pathname.slice(3) : null);
+  if (base === 'thread' && tid !== NAV.thread) return loadThread(tid);
+  if (base === NAV.base) return;               // same base: the overlay close already restored the scroll position
+  showBase(base, tid);
+  if (base === 'home' && typeof s.y === 'number') requestAnimationFrame(() => scrollTo({top: s.y, behavior: 'instant'}));
+}
+
+/* ---------------- threads (Google-style follow-ups) ---------------- */
+let TURNS = [];
+const ask = async (question, thread_id) => {
+  const r = await fetch(API.url('/api/ask'), {method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
+    body: JSON.stringify({question, thread_id: thread_id || null})});
+  if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); }
+  return r.json();
+};
+function enterThread(push) {
+  if (push) {
+    homeY = scrollY;
+    history.replaceState({...(history.state || {}), y: homeY}, '', location.pathname + location.hash);
+    history.pushState({base: 'thread', t: null}, '', '/t/new');
+  }
+  TURNS = []; turnsEl.innerHTML = ''; showBase('thread', null);
+  document.getElementById('followin').focus({preventScroll: true});
+}
+let homeY = 0;
+function leaveThread() {          /* leaving a thread pushes an entry (NAV-2): Back returns to the thread */
+  history.pushState({base: 'home', y: homeY}, '', '/'); showBase('home');
+  requestAnimationFrame(() => scrollTo({top: homeY, behavior: 'instant'}));
+}
+const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : v;
+const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b><em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em></div>`;
+const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
+function turnHtml(res) {
+  const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {});
+  const failed = a.status === 'answer' && !facts.length;
+  const kind = failed ? 'stop' : a.status === 'answer' ? 'ok' : 'warn';
+  let body = `<span class="tstat ${kind}">${failed ? 'Could not answer reliably' : STATUS_TXT[a.status] || esc(a.status)}</span>`;
+  if (facts.length) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
+  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(a.explanation || (failed ? 'The query did not pass the checks after two retries.' : ''))}</p>`;
+  if ((a.reasons || []).length) body += `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>`;
+  if ((t.options || []).length) body += `<div class="opts">${t.options.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  if (facts.length) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  return `<div class="qbubble">${esc(a.question)}</div>${t.rewritten ? `<div class="ua">Understood as: “${esc(t.standalone)}”</div>` : ''}<div class="abox">${body}</div><div class="dslot"></div>`;
+}
+function placeDash(i) {
+  const res = TURNS[i]; if (!res) return;
+  const slot = turnsEl.querySelectorAll('.turn')[i].querySelector('.dslot');
+  const show = Object.keys(res.answer.facts || {}).length > 0;
+  turnsEl.querySelectorAll('.turn').forEach((n, j) => n.classList.toggle('active', j === i));
+  if (!show) { dash.hidden = true; return; }      // never leave an earlier answer's dashboard under a question it does not answer
+  slot.appendChild(dash); dash.hidden = false; renderAll(res);
+}
+function addTurn(res) {
+  TURNS.push(res);
+  const n = document.createElement('div'); n.className = 'turn'; n.innerHTML = turnHtml(res);
+  turnsEl.appendChild(n);
+  n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => followUp(b.dataset.opt));
+  const sd = n.querySelector('.showdash'); if (sd) sd.onclick = () => placeDash(TURNS.indexOf(res));
+  placeDash(TURNS.length - 1);
+  n.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
+}
+async function followUp(q) {
+  q = (q || '').trim(); if (q.length < 3) return;
+  const fin = document.getElementById('followin'), ff = document.getElementById('followform');
+  const pend = document.createElement('div'); pend.className = 'turn pending';
+  pend.innerHTML = `<div class="qbubble">${esc(q)}</div><div class="loadpill"><i></i><i></i><i></i> Planning · querying the graph · checking evidence</div>`;
+  turnsEl.appendChild(pend); pend.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
+  ff.classList.add('busy'); fin.value = '';
+  try {
+    const res = await ask(q, NAV.thread);
+    pend.remove();
+    if (!NAV.thread || NAV.thread !== res.thread.id) { NAV.thread = res.thread.id; history.replaceState({base: 'thread', t: NAV.thread}, '', '/t/' + NAV.thread); }
+    addTurn(res);
+  } catch (err) {
+    pend.querySelector('.loadpill').outerHTML = `<p class="texpl">The answer service returned an error: ${esc(err.message)}</p>`;
+  } finally { ff.classList.remove('busy'); fin.focus({preventScroll: true}); }
+}
+async function loadThread(tid) {
+  showBase('thread', tid); TURNS = []; turnsEl.innerHTML = '';
+  if (!tid || tid === 'new') return;
+  try {
+    const r = await fetch(API.url('/api/thread/' + encodeURIComponent(tid)), {credentials: 'same-origin'});
+    if (!r.ok) throw new Error(r.status === 404 ? 'This conversation is not available in this browser. Threads are kept per browser and are cleared when the service restarts.' : 'HTTP ' + r.status);
+    const t = await r.json(); t.turns.forEach(addTurn);
+  } catch (err) { turnsEl.innerHTML = `<div class="turn"><p class="texpl">${esc(err.message)}</p></div>`; }
+}
+document.getElementById('followform').addEventListener('submit', e => { e.preventDefault(); followUp(document.getElementById('followin').value); });
+document.getElementById('closethread').onclick = leaveThread;
+document.getElementById('newthread').onclick = () => { history.pushState({base: 'thread', t: null}, '', '/t/new'); TURNS = []; turnsEl.innerHTML = ''; NAV.thread = null; dash.hidden = true; document.getElementById('followin').focus(); };
+
+/* the hero question box starts a thread when the answer service is live (submitAsk, patched in assemble.py);
+   home keeps the example dashboard: remember which one is shown */
+const _renderAll = renderAll;
+renderAll = function (res) { if (NAV.base !== 'thread') CUR_HOME = res; _renderAll(res); };
+
+/* ---------------- first load: deep links ---------------- */
+{
+  const p = location.pathname;
+  const m = p.match(/^\/library(?:\/([^/]+)(?:\/(.+))?)?\/?$/);
+  if (m) {
+    showBase('library-index');
+    history.replaceState({base: 'library-index'}, '', '/library');
+    document.getElementById('libindex').scrollIntoView({behavior: 'instant'});
+    if (m[1] && libKey(m[1])) openOverlay(m[1], m[2] ? decodeURIComponent(m[2]) : null);
+  } else if (p.startsWith('/t/')) {
+    history.replaceState({base: 'thread', t: p.slice(3)}, '', p); loadThread(p.slice(3));
+  } else history.replaceState({base: 'home', y: 0}, '', p + location.hash);
+}
+document.getElementById('libindexgrid').innerHTML = Object.keys(TITLES).map(k => `<button class="mod" data-lib="${k}"><span>Library</span><b>${esc(TITLES[k])}</b></button>`).join('');
+window.__atlasNav = {
+  state: () => ({base: NAV.base, overlay: NAV.overlay ? libPath(NAV.overlay.key, NAV.overlay.sub) : null, thread: NAV.thread}),
+  open: path => { const m = String(path).match(/^\/library\/([^/]+)(?:\/(.+))?$/); if (m) openOverlay(m[1], m[2] ? decodeURIComponent(m[2]) : null); },
+};

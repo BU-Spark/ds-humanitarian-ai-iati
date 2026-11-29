@@ -307,3 +307,10 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
 OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+
+Third-party library bundled in atlas-route.js
+
+==== GSAP 3.13.0 (core, ScrollTrigger, SplitText, DrawSVGPlugin, MotionPathPlugin, Flip) ====
+Copyright 2008-2025, GreenSock. All rights reserved.
+Used under the GSAP "Standard No Charge" license: https://gsap.com/standard-license
+Not an open-source license; free for commercial and non-commercial use within its terms.
