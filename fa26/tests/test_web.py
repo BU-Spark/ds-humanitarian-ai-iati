@@ -181,9 +181,25 @@ class ThreadTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, path)
             self.assertIn("text/html", r.headers["content-type"])
 
+    def test_complete_question_in_a_thread_is_not_rewritten(self):
+        t1 = self.client.post("/api/ask", json={"question": "How many activities does WFP have?"}).json()["thread"]
+        r = self.client.post("/api/ask", json={"question": "How much funding did Oxfam provide?", "thread_id": t1["id"]}).json()
+        self.assertFalse(r["thread"]["rewritten"])
+        self.assertEqual(r["answer"]["standalone"], "How much funding did Oxfam provide?")
+
+    def test_needs_rewrite_rule(self):
+        from threads import needs_rewrite
+        for q in ("and for WFP?", "What about 2021?", "I mean expenditure", "How much did they spend?", "Oxfam GB"):
+            self.assertTrue(needs_rewrite(q), q)
+        for q in ("How much funding did Oxfam provide?", "How many activities target Yemen?"):
+            self.assertFalse(needs_rewrite(q), q)
+
     def test_clarify_options(self):
         from threads import clarify_options
         a = {"status": "clarify", "reasons": ["organisation_scope"], "explanation": "ambiguous; candidates: GB-CHC-202918, US-EIN-23-7069110"}
         self.assertEqual(clarify_options(a), ["GB-CHC-202918", "US-EIN-23-7069110"])
         self.assertIn("I mean expenditure", clarify_options({"status": "clarify", "reasons": ["funding_scope"]}))
         self.assertEqual(clarify_options({"status": "answer"}), [])
+        o = clarify_options({"status": "clarify", "reasons": ["organisation_scope"],
+                             "explanation": "Oxfam could refer to Oxfam GB (oxfamgb) or Oxfam America (oxfamus)."})
+        self.assertEqual(o, ["I mean Oxfam GB", "I mean Oxfam America"])

@@ -24,12 +24,23 @@ MAX_THREADS = 500          # least recently used threads are dropped beyond this
 MAX_TURNS = 12             # turns kept per thread; older ones are dropped
 HISTORY_FOR_REWRITE = 3    # standalone questions passed to the rewrite
 
-REWRITE_SYSTEM = """You rewrite a follow-up question into ONE standalone question about IATI humanitarian aid data.
-Use the earlier questions only to fill in what the follow-up leaves out (organisation, country, money measure, currency, period).
-Keep every detail the follow-up states. Do not answer, do not add facts, do not guess values that neither the follow-up nor the
-earlier questions give. If the follow-up is already a complete question, or starts a new topic, return it unchanged.
-If the follow-up answers a clarifying question (for example "I mean Oxfam GB" or "expenditure"), merge it into the earlier question.
-Reply with JSON only: {"standalone": "..."}"""
+REWRITE_SYSTEM = """You rewrite an elliptical follow-up into ONE standalone question about IATI humanitarian aid data.
+Fill in ONLY what the follow-up leaves out through a pronoun or ellipsis ("they", "and for WFP?", "what about 2021?",
+"I mean expenditure"), taking it from the most recent earlier question. Keep every detail the follow-up states.
+Never resolve an ambiguous name (for example "Oxfam" stays "Oxfam"), never add a money measure, currency or period that
+the follow-up does not imply, never answer. If the follow-up names its own subject, return it EXACTLY unchanged.
+If the follow-up answers a clarifying question (for example "I mean Oxfam GB" or "expenditure"), merge it into the
+earlier question it answers. Reply with JSON only: {"standalone": "..."}"""
+
+# Only follow-ups that lean on an earlier turn are rewritten; a question that stands on its own is asked as typed.
+# This is a fixed rule, not a model judgement: the rewrite must never remove an ambiguity the engine should ask about.
+_LEAD = re.compile(r"^\s*(and|but|also|what about|how about|same|only|just|i mean|in|for|from|during|by|compare|vs\.?|versus|then)\b", re.I)
+_PRON = re.compile(r"\b(they|them|their|theirs|it|its|that one|those|these|the same|this one|that)\b", re.I)
+
+
+def needs_rewrite(follow_up: str) -> bool:
+    q = follow_up.strip()
+    return bool(_LEAD.match(q) or _PRON.search(q) or len(q.split()) <= 3)
 
 # Options shown as buttons when the engine asks back. Tapping one sends it as the next turn,
 # and the rewrite merges it into the earlier question.
@@ -43,14 +54,20 @@ CLARIFY_OPTIONS = {
 }
 
 
+PUBLISHER_NAMES = ("Oxfam GB", "Oxfam America", "WFP")
+
+
 def clarify_options(answer: dict) -> list[str]:
-    """Candidate names from the resolver first (they are exact), then the fixed options for the reason codes."""
+    """Candidate names from the resolver first (they are exact), then publishers the engine itself named as the
+    possible meanings, then the fixed options for the reason codes."""
     if answer.get("status") != "clarify":
         return []
-    out = []
-    m = re.search(r"candidates:\s*(.+)$", answer.get("explanation") or "")
+    out, expl = [], answer.get("explanation") or ""
+    m = re.search(r"candidates:\s*(.+)$", expl)
     if m:
         out += [c.strip() for c in m.group(1).split(",") if c.strip()][:5]
+    if "organisation_scope" in (answer.get("reasons") or []):
+        out += [f"I mean {n}" for n in PUBLISHER_NAMES if n.lower() in expl.lower()]
     for r in answer.get("reasons") or []:
         out += [o for o in CLARIFY_OPTIONS.get(r, []) if o not in out]
     return out[:6]
@@ -106,4 +123,4 @@ class ThreadStore:
             return len(t["turns"])
 
 
-__all__ = ["ThreadStore", "rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS"]
+__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS"]

@@ -47,7 +47,7 @@ for p in (WEB, FA26 / "src"):
     sys.path.insert(0, str(p))
 
 from views import build_views  # noqa: E402
-from threads import ThreadStore, clarify_options, rewrite  # noqa: E402
+from threads import ThreadStore, clarify_options, needs_rewrite, rewrite  # noqa: E402
 
 GRAPH_DIR = Path(os.environ.get("IATI_GRAPH_DIR") or FA26 / "benchmark" / "snapshot")
 GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL", "benchmark snapshot")
@@ -138,7 +138,7 @@ def ask(body: AskIn, request: Request, response: Response):
         tid = body.thread_id
     history = [t["standalone"] for t in thread["turns"]]
     standalone, rw_usage = question, {"in": 0, "out": 0}
-    if history:
+    if history and needs_rewrite(question):
         try:
             standalone, rw_usage = rewrite(eng.llm, history, question)
         except Exception:      # the rewrite is a convenience: on failure the follow-up is asked as typed
