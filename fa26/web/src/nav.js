@@ -110,24 +110,24 @@ function leaveThread() {          /* leaving a thread pushes an entry (NAV-2): B
   requestAnimationFrame(() => scrollTo({top: homeY, behavior: 'instant'}));
 }
 const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : v;
-const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b><em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em></div>`;
+const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b>${f.evidence_n == null ? '' : `<em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em>`}</div>`;
 const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
 function turnHtml(res) {
   const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {});
-  const failed = a.status === 'answer' && !facts.length;
+  const failed = a.status === 'answer' && (!facts.length || !!a.error);
   const kind = failed ? 'stop' : a.status === 'answer' ? 'ok' : 'warn';
   let body = `<span class="tstat ${kind}">${failed ? 'Could not answer reliably' : STATUS_TXT[a.status] || esc(a.status)}</span>`;
-  if (facts.length) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
-  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(a.explanation || (failed ? 'The query did not pass the checks after two retries.' : ''))}</p>`;
+  if (facts.length && !failed) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
+  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(failed ? FAIL_MSG : a.explanation)}</p>`;
   if ((a.reasons || []).length) body += `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>`;
   if ((t.options || []).length) body += `<div class="opts">${t.options.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
-  if (facts.length) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  if (facts.length && !failed) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
   return `<div class="qbubble">${esc(a.question)}</div>${t.rewritten ? `<div class="ua">Understood as: “${esc(t.standalone)}”</div>` : ''}<div class="abox">${body}</div><div class="dslot"></div>`;
 }
 function placeDash(i) {
   const res = TURNS[i]; if (!res) return;
   const slot = turnsEl.querySelectorAll('.turn')[i].querySelector('.dslot');
-  const show = Object.keys(res.answer.facts || {}).length > 0;
+  const show = Object.keys(res.answer.facts || {}).length > 0 && !res.answer.error;
   turnsEl.querySelectorAll('.turn').forEach((n, j) => n.classList.toggle('active', j === i));
   if (!show) { dash.hidden = true; return; }      // never leave an earlier answer's dashboard under a question it does not answer
   slot.appendChild(dash); dash.hidden = false; renderAll(res);
@@ -136,7 +136,10 @@ function addTurn(res) {
   TURNS.push(res);
   const n = document.createElement('div'); n.className = 'turn'; n.innerHTML = turnHtml(res);
   turnsEl.appendChild(n);
-  n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => followUp(b.dataset.opt));
+  n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+    n.querySelectorAll('[data-opt]').forEach(x => { x.disabled = true; x.classList.toggle('chosen', x === b); });
+    followUp(b.dataset.opt);
+  });
   const sd = n.querySelector('.showdash'); if (sd) sd.onclick = () => placeDash(TURNS.indexOf(res));
   placeDash(TURNS.length - 1);
   n.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
@@ -149,9 +152,12 @@ async function followUp(q) {
   turnsEl.appendChild(pend); pend.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
   ff.classList.add('busy'); fin.value = '';
   try {
-    const res = await ask(q, NAV.thread);
+    const startedIn = NAV.thread;
+    const res = await ask(q, startedIn);
     pend.remove();
-    if (!NAV.thread || NAV.thread !== res.thread.id) { NAV.thread = res.thread.id; history.replaceState({base: 'thread', t: NAV.thread}, '', '/t/' + NAV.thread); }
+    if (NAV.base !== 'thread' || NAV.thread !== startedIn) return;     // user navigated away; the server keeps the turn
+    const tid = res.thread && res.thread.id;
+    if (tid && NAV.thread !== tid) { NAV.thread = tid; history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid); }
     addTurn(res);
   } catch (err) {
     pend.querySelector('.loadpill').outerHTML = `<p class="texpl">The answer service returned an error: ${esc(err.message)}</p>`;

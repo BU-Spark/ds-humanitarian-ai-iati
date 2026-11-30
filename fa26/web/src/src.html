@@ -279,7 +279,8 @@ footer{color:var(--t3);font-size:12px;padding-block:24px 40px;border-top:1px sol
 <script>const D=/*DATA*/;</script>
 <script>
 const $=s=>document.querySelector(s);
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const FAIL_MSG='No number is shown: the query did not pass the checks after two retries. Try naming the organisation, the money measure (expenditure, disbursements, commitments or incoming funds) and the currency.';
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const NS='http://www.w3.org/2000/svg';
 const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e;};

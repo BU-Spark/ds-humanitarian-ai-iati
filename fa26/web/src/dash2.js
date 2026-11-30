@@ -65,11 +65,12 @@ function clear(el){while(el.firstChild)el.removeChild(el.firstChild);}
 function empty(svg,msg){clear(svg);const t=mk('text',{x:'50%',y:'50%','text-anchor':'middle',style:'fill:#6B7789;font-size:13px'},svg);t.textContent=msg;}
 
 R.answer=()=>{const a=CUR.answer,v=CUR.views,box=document.getElementById('ansbody');
-  const st={answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
+  const failed=a.status==='answer'&&(a.error||!(v.facts||[]).length);
+  const st=failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
   let html=`<span class="dstatus ${st[1]}">${st[0]}</span>`;
   const facts=v.facts||[];
   if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p><div class="reasons">${(a.reasons||[]).map(r=>`<code>${X(r)}</code>`).join('')}</div>`;}
-  else if(a.error&&!facts.length){html+=`<p class="expl">${X(a.error)}</p>`;}
+  else if(failed){html+=`<p class="expl">${X(FAIL_MSG)}</p>`;}
   else if(facts.length===1){const f=facts[0];const n=Number(f.value);
     html+=`<div class="mega">${isMoney()?`<small>${X(v.currency||'')}</small>`:''}<span data-${isMoney()?'money':'count'}="${isNaN(n)?0:n}">${isNaN(n)?X(f.value):'0'}</span></div>`;
 }
@@ -140,7 +141,7 @@ R.term=()=>{const t=document.getElementById('d-term'),a=CUR.answer,tm=a.timings|
   const L=[['c','// plan'],['','\nstatus = '],['s',JSON.stringify(a.status)],['','\ntool = '],['s',JSON.stringify(a.tool||null)],['','\nargs = '],['s',JSON.stringify(a.args||{})]];
   if(a.cypher)L.push(['c','\n// query'],['k','\n'+a.cypher.split('\n').slice(0,6).join('\n')]);
   L.push(['c','\n// checks']);
-  if(a.status==='answer'&&!a.error)L.push(['ok',`\n✓ evidence ids  ✓ ${(CUR.views.facts||[]).length===1?'key "'+X(CUR.views.facts[0].key)+'"':'keys'}`]);else if(a.error)L.push(['s','\n✕ '+a.error]);else L.push(['ok','\n✓ reason codes: '+(a.reasons||[]).join(', ')]);
+  if(a.status==='answer'&&!a.error)L.push(['ok',`\n✓ evidence ids  ✓ ${(CUR.views.facts||[]).length===1?'key "'+X(CUR.views.facts[0].key)+'"':'keys'}`]);else if(a.error)L.push(['s','\n✕ checks did not pass after retries; no answer shown']);else L.push(['ok','\n✓ reason codes: '+(a.reasons||[]).join(', ')]);
   if(tm.total_ms!=null)L.push(['c','\n// timing'],['',`\nplan ${tm.plan_ms??0} ms · query ${tm.query_ms??0} ms · checks ${tm.format_ms??0} ms · total ${tm.total_ms} ms`]);
   if(RMv){t.innerHTML=L.map(([c,s])=>`<span class="${c}">${X(s)}</span>`).join('');return;}let li=0,ci=0,html='';
   (function tick(){if(id!==termId)return;if(li>=L.length){t.innerHTML=html+'<span class="CUR"></span>';return;}const [c,s]=L[li];ci+=3;
@@ -219,7 +220,7 @@ R.poster=()=>{const a=CUR.answer,v=CUR.views,k=posterKind(a,v),p=PALS[k],bg=docu
   else if(k==='zero'){num.appendChild(nf(0,{maximumFractionDigits:0}));unitEl.textContent=f.key+' · no matching rows';
     an=`No rows in the data match this question.${tables?' Searched '+tables+'.':''}`;}
   else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent=(a.reasons||[]).join(' · ')||'';
-    an=a.explanation||a.error||'';}
+    an=a.status==='answer'?FAIL_MSG:(a.explanation||'');}
   if(tpl&&k!=='stop')an+=' '+tpl.coverage;
   document.getElementById('pAn').textContent=an.trim();
   const tk=[];

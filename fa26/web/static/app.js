@@ -4,7 +4,8 @@ if(!customElements.get('number-flow'))defineNumberFlow('number-flow',NumberFlow)
 const D=await (await fetch('/data.json')).json();
 
 const $=s=>document.querySelector(s);
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const FAIL_MSG='No number is shown: the query did not pass the checks after two retries. Try naming the organisation, the money measure (expenditure, disbursements, commitments or incoming funds) and the currency.';
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const NS='http://www.w3.org/2000/svg';
 const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e;};
@@ -88,7 +89,7 @@ async function trial(t,b){const id=++runId;const lane=$('#lane'),why=$('#why');
       :(liveOK&&b?`<button class="go" id="runlive">Run on the graph ▸</button>`:`<span class="mut">Connect to the graph to run this query.</span>`),10);
     const rl=document.getElementById('runlive');if(rl)rl.onclick=async()=>{rl.disabled=true;rl.textContent='Running…';
       try{const r=await API.ask({question:b.q});const fs=Object.entries(r.answer.facts||{});
-        ph[4].querySelector('.b').innerHTML=fs.length?fs.map(([k,f])=>`<div class="res">${esc(k)}: ${esc(f.value)}</div>`).join('')+`<span class="mut">${fs.reduce((s,[k,f])=>s+f.evidence_n,0)} evidence ids · ${r.answer.timings?r.answer.timings.total_ms+' ms':''}</span>`:`<span class="mut">${esc(r.answer.status)}: ${esc(r.answer.explanation||r.answer.error||'')}</span>`;}
+        ph[4].querySelector('.b').innerHTML=fs.length?fs.map(([k,f])=>`<div class="res">${esc(k)}: ${esc(f.value)}</div>`).join('')+`<span class="mut">${fs.reduce((s,[k,f])=>s+(Number(f.evidence_n)||0),0)} evidence ids${r.answer.timings&&r.answer.timings.total_ms!=null?' · '+r.answer.timings.total_ms+' ms':''}</span>`:`<span class="mut">${r.answer.status==='answer'?esc(FAIL_MSG):esc(r.answer.status)+': '+esc(r.answer.explanation)}</span>`;}
       catch(e){ph[4].querySelector('.b').innerHTML=`<span class="mut">${esc(e.message)}</span>`;}};
     ph[4].classList.add('done');
     why.innerHTML=b?`Example input is benchmark question <code>${b.id}</code> (${b.split}). ${res?`Result on the benchmark snapshot: ${esc(res.note)}.`:''}`:'';
@@ -255,11 +256,12 @@ function clear(el){while(el.firstChild)el.removeChild(el.firstChild);}
 function empty(svg,msg){clear(svg);const t=mk('text',{x:'50%',y:'50%','text-anchor':'middle',style:'fill:#6B7789;font-size:13px'},svg);t.textContent=msg;}
 
 R.answer=()=>{const a=CUR.answer,v=CUR.views,box=document.getElementById('ansbody');
-  const st={answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
+  const failed=a.status==='answer'&&(a.error||!(v.facts||[]).length);
+  const st=failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
   let html=`<span class="dstatus ${st[1]}">${st[0]}</span>`;
   const facts=v.facts||[];
   if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p><div class="reasons">${(a.reasons||[]).map(r=>`<code>${X(r)}</code>`).join('')}</div>`;}
-  else if(a.error&&!facts.length){html+=`<p class="expl">${X(a.error)}</p>`;}
+  else if(failed){html+=`<p class="expl">${X(FAIL_MSG)}</p>`;}
   else if(facts.length===1){const f=facts[0];const n=Number(f.value);
     html+=`<div class="mega">${isMoney()?`<small>${X(v.currency||'')}</small>`:''}<span data-${isMoney()?'money':'count'}="${isNaN(n)?0:n}">${isNaN(n)?X(f.value):'0'}</span></div>`;
 }
@@ -330,7 +332,7 @@ R.term=()=>{const t=document.getElementById('d-term'),a=CUR.answer,tm=a.timings|
   const L=[['c','// plan'],['','\nstatus = '],['s',JSON.stringify(a.status)],['','\ntool = '],['s',JSON.stringify(a.tool||null)],['','\nargs = '],['s',JSON.stringify(a.args||{})]];
   if(a.cypher)L.push(['c','\n// query'],['k','\n'+a.cypher.split('\n').slice(0,6).join('\n')]);
   L.push(['c','\n// checks']);
-  if(a.status==='answer'&&!a.error)L.push(['ok',`\n✓ evidence ids  ✓ ${(CUR.views.facts||[]).length===1?'key "'+X(CUR.views.facts[0].key)+'"':'keys'}`]);else if(a.error)L.push(['s','\n✕ '+a.error]);else L.push(['ok','\n✓ reason codes: '+(a.reasons||[]).join(', ')]);
+  if(a.status==='answer'&&!a.error)L.push(['ok',`\n✓ evidence ids  ✓ ${(CUR.views.facts||[]).length===1?'key "'+X(CUR.views.facts[0].key)+'"':'keys'}`]);else if(a.error)L.push(['s','\n✕ checks did not pass after retries; no answer shown']);else L.push(['ok','\n✓ reason codes: '+(a.reasons||[]).join(', ')]);
   if(tm.total_ms!=null)L.push(['c','\n// timing'],['',`\nplan ${tm.plan_ms??0} ms · query ${tm.query_ms??0} ms · checks ${tm.format_ms??0} ms · total ${tm.total_ms} ms`]);
   if(RMv){t.innerHTML=L.map(([c,s])=>`<span class="${c}">${X(s)}</span>`).join('');return;}let li=0,ci=0,html='';
   (function tick(){if(id!==termId)return;if(li>=L.length){t.innerHTML=html+'<span class="CUR"></span>';return;}const [c,s]=L[li];ci+=3;
@@ -409,7 +411,7 @@ R.poster=()=>{const a=CUR.answer,v=CUR.views,k=posterKind(a,v),p=PALS[k],bg=docu
   else if(k==='zero'){num.appendChild(nf(0,{maximumFractionDigits:0}));unitEl.textContent=f.key+' · no matching rows';
     an=`No rows in the data match this question.${tables?' Searched '+tables+'.':''}`;}
   else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent=(a.reasons||[]).join(' · ')||'';
-    an=a.explanation||a.error||'';}
+    an=a.status==='answer'?FAIL_MSG:(a.explanation||'');}
   if(tpl&&k!=='stop')an+=' '+tpl.coverage;
   document.getElementById('pAn').textContent=an.trim();
   const tk=[];
@@ -583,24 +585,24 @@ function leaveThread() {          /* leaving a thread pushes an entry (NAV-2): B
   requestAnimationFrame(() => scrollTo({top: homeY, behavior: 'instant'}));
 }
 const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : v;
-const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b><em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em></div>`;
+const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b>${f.evidence_n == null ? '' : `<em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em>`}</div>`;
 const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
 function turnHtml(res) {
   const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {});
-  const failed = a.status === 'answer' && !facts.length;
+  const failed = a.status === 'answer' && (!facts.length || !!a.error);
   const kind = failed ? 'stop' : a.status === 'answer' ? 'ok' : 'warn';
   let body = `<span class="tstat ${kind}">${failed ? 'Could not answer reliably' : STATUS_TXT[a.status] || esc(a.status)}</span>`;
-  if (facts.length) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
-  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(a.explanation || (failed ? 'The query did not pass the checks after two retries.' : ''))}</p>`;
+  if (facts.length && !failed) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
+  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(failed ? FAIL_MSG : a.explanation)}</p>`;
   if ((a.reasons || []).length) body += `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>`;
   if ((t.options || []).length) body += `<div class="opts">${t.options.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
-  if (facts.length) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  if (facts.length && !failed) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
   return `<div class="qbubble">${esc(a.question)}</div>${t.rewritten ? `<div class="ua">Understood as: “${esc(t.standalone)}”</div>` : ''}<div class="abox">${body}</div><div class="dslot"></div>`;
 }
 function placeDash(i) {
   const res = TURNS[i]; if (!res) return;
   const slot = turnsEl.querySelectorAll('.turn')[i].querySelector('.dslot');
-  const show = Object.keys(res.answer.facts || {}).length > 0;
+  const show = Object.keys(res.answer.facts || {}).length > 0 && !res.answer.error;
   turnsEl.querySelectorAll('.turn').forEach((n, j) => n.classList.toggle('active', j === i));
   if (!show) { dash.hidden = true; return; }      // never leave an earlier answer's dashboard under a question it does not answer
   slot.appendChild(dash); dash.hidden = false; renderAll(res);
@@ -609,7 +611,10 @@ function addTurn(res) {
   TURNS.push(res);
   const n = document.createElement('div'); n.className = 'turn'; n.innerHTML = turnHtml(res);
   turnsEl.appendChild(n);
-  n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => followUp(b.dataset.opt));
+  n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+    n.querySelectorAll('[data-opt]').forEach(x => { x.disabled = true; x.classList.toggle('chosen', x === b); });
+    followUp(b.dataset.opt);
+  });
   const sd = n.querySelector('.showdash'); if (sd) sd.onclick = () => placeDash(TURNS.indexOf(res));
   placeDash(TURNS.length - 1);
   n.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
@@ -622,9 +627,12 @@ async function followUp(q) {
   turnsEl.appendChild(pend); pend.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
   ff.classList.add('busy'); fin.value = '';
   try {
-    const res = await ask(q, NAV.thread);
+    const startedIn = NAV.thread;
+    const res = await ask(q, startedIn);
     pend.remove();
-    if (!NAV.thread || NAV.thread !== res.thread.id) { NAV.thread = res.thread.id; history.replaceState({base: 'thread', t: NAV.thread}, '', '/t/' + NAV.thread); }
+    if (NAV.base !== 'thread' || NAV.thread !== startedIn) return;     // user navigated away; the server keeps the turn
+    const tid = res.thread && res.thread.id;
+    if (tid && NAV.thread !== tid) { NAV.thread = tid; history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid); }
     addTurn(res);
   } catch (err) {
     pend.querySelector('.loadpill').outerHTML = `<p class="texpl">The answer service returned an error: ${esc(err.message)}</p>`;

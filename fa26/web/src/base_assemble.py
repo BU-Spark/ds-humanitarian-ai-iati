@@ -76,7 +76,7 @@ js=R(js,"Open any library above to see how each step is built.","The dashboard b
 js=R(js,""":`<span class="mut">Connect to the graph to run this query.</span>`,10);""",""":(liveOK&&b?`<button class="go" id="runlive">Run on the graph ▸</button>`:`<span class="mut">Connect to the graph to run this query.</span>`),10);
     const rl=document.getElementById('runlive');if(rl)rl.onclick=async()=>{rl.disabled=true;rl.textContent='Running…';
       try{const r=await API.ask({question:b.q});const fs=Object.entries(r.answer.facts||{});
-        ph[4].querySelector('.b').innerHTML=fs.length?fs.map(([k,f])=>`<div class="res">${esc(k)}: ${esc(f.value)}</div>`).join('')+`<span class="mut">${fs.reduce((s,[k,f])=>s+f.evidence_n,0)} evidence ids · ${r.answer.timings?r.answer.timings.total_ms+' ms':''}</span>`:`<span class="mut">${esc(r.answer.status)}: ${esc(r.answer.explanation||r.answer.error||'')}</span>`;}
+        ph[4].querySelector('.b').innerHTML=fs.length?fs.map(([k,f])=>`<div class="res">${esc(k)}: ${esc(f.value)}</div>`).join('')+`<span class="mut">${fs.reduce((s,[k,f])=>s+(Number(f.evidence_n)||0),0)} evidence ids${r.answer.timings&&r.answer.timings.total_ms!=null?' · '+r.answer.timings.total_ms+' ms':''}</span>`:`<span class="mut">${r.answer.status==='answer'?esc(FAIL_MSG):esc(r.answer.status)+': '+esc(r.answer.explanation)}</span>`;}
       catch(e){ph[4].querySelector('.b').innerHTML=`<span class="mut">${esc(e.message)}</span>`;}};""")
 # stats & eyebrow from data
 pre="""import {mountGlobe} from './vendor/atlas-globe.js';
