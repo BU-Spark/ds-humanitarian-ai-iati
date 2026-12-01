@@ -47,7 +47,8 @@ for p in (WEB, FA26 / "src"):
     sys.path.insert(0, str(p))
 
 from views import build_views  # noqa: E402
-from threads import ThreadStore, clarify_options, needs_rewrite, rewrite  # noqa: E402
+from suggest import pick as pick_suggestions  # noqa: E402
+from threads import REASON_SLOT, ThreadStore, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
 
 GRAPH_DIR = Path(os.environ.get("IATI_GRAPH_DIR") or FA26 / "benchmark" / "snapshot")
 GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL", "benchmark snapshot")
@@ -88,7 +89,7 @@ def engine():
 
 
 class AskIn(BaseModel):
-    question: str = Field(min_length=3, max_length=MAX_QUESTION)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
     model: str = "default"
     route: str = "auto"
     thread_id: str | None = Field(default=None, max_length=40)
@@ -127,10 +128,13 @@ def ask(body: AskIn, request: Request, response: Response):
         raise HTTPException(423, f"model {body.model!r} is locked; open models: {list(OPEN_MODELS)}")
     try:
         eng = engine()
-    except Exception as e:  # missing credentials or unreachable database: report the kind, never the values
-        raise HTTPException(503, f"engine unavailable: {type(e).__name__}")
+    except Exception as e:  # e.g. missing model credentials: log the kind, never the values; the page gets plain words
+        print(f"engine unavailable: {type(e).__name__}", flush=True)
+        raise HTTPException(503, "The answer service is not available right now. Please try again in a minute.")
     sid = session_of(request, response)
     question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Please type a question.")
     thread = THREADS.get(body.thread_id, sid) if body.thread_id else None
     if thread is None:
         tid, thread = THREADS.create(sid)
@@ -139,14 +143,33 @@ def ask(body: AskIn, request: Request, response: Response):
     history = [t["standalone"] for t in thread["turns"]]
     prior_user = [t["question"] for t in thread["turns"]]     # the user's own earlier words (question frame)
     standalone, rw_usage = question, {"in": 0, "out": 0}
-    if history and needs_rewrite(question):
+    last = thread["turns"][-1] if thread["turns"] else None
+    slots = composed = None
+    if last and last["answer"].get("status") == "clarify":
+        asked = [REASON_SLOT[r] for r in last["answer"].get("reasons") or [] if r in REASON_SLOT]
+        slots = parse_slots(question, asked) if asked else None
+    with THREADS._lock:  # one request at a time changes a thread's clarify state
+        if slots:        # an answer to the clarify: merged by rule into the question being clarified (no model rewrite)
+            base = thread.get("base") or last["standalone"]
+            merged = {**thread.get("slots", {}), **slots}
+            composed = compose(base, merged)
+        if composed:
+            thread["base"], thread["slots"] = base, merged
+            standalone = composed
+        else:            # a new subject, or a slot that cannot be placed: the earlier clarify state no longer applies
+            thread["base"], thread["slots"] = None, {}
+    if not composed and history and needs_rewrite(question):
         try:
             standalone, rw_usage = rewrite(eng.llm, history, question)
         except Exception:      # the rewrite is a convenience: on failure the follow-up is asked as typed
             standalone = question
     try:
         # the engine answers the standalone question, but frames it from the user's own words (never the rewrite)
-        answer = eng.ask(standalone, route=body.route, frame_text=question, prior_texts=prior_user)
+        after_clarify = bool(thread["turns"]) and thread["turns"][-1]["answer"].get("status") == "clarify"
+        # a slot turn is framed from the composed question (built by rule from the user's own answers, never by the model),
+        # so the plan check sees every detail given so far, not only the newest one
+        answer = eng.ask(standalone, route=body.route, frame_text=composed or question, prior_texts=prior_user,
+                         after_clarify=after_clarify)
     except ValueError as e:
         raise HTTPException(423, str(e))
     answer["question"] = question
@@ -156,6 +179,12 @@ def ask(body: AskIn, request: Request, response: Response):
     views = build_views(answer, rows, eng._table)
     answer["facts"] = {k: {"value": f["value"], "evidence_n": len(f["evidence"])} for k, f in answer["facts"].items()}
     meta = {"id": tid, "standalone": standalone, "rewritten": standalone != question, "options": clarify_options(answer)}
+    if answer.get("chat"):                        # greeting / help / off-topic: example questions as buttons
+        meta["options"] = [o for o in answer.get("options") or [] if isinstance(o, str)][:4]
+    if answer.get("status") == "clarify":        # a question to the user; the engine's own wording stays under Details
+        answer["detail"] = answer.get("explanation")
+        answer["explanation"] = phrase_clarify(answer, meta["options"])
+    meta["suggestions"] = pick_suggestions(answer, standalone)     # pre-run follow-ups (scripts/build_suggestions.py)
     meta["turn"] = len(thread["turns"]) + 1
     out = {"answer": answer, "views": views, "thread": meta}
     THREADS.add_turn(thread, {"question": question, "standalone": standalone, **out})

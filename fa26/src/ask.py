@@ -39,7 +39,7 @@ for p in (FA26, FA26 / "src", FA26 / "benchmark"):  # FA26: `from kb import tool
 from config import SNAPSHOT_DIR                                                        # noqa: E402
 from text2cypher_eval import guard_query                                               # noqa: E402
 from tools.adapter import run_any, catalog_all, ToolClarification, ToolCoverage, is_coverage_error  # noqa: E402
-from tools import spans, qframe                                                        # noqa: E402
+from tools import spans, qframe, turns, say                                            # noqa: E402
 from tools.contract import (evidence_error, clean_evidence, normalise_facts, single_v2_reason,  # noqa: E402
                             invalid_reasons, V1_REASONS, V2_REASON_GUIDE, GATE_REASONS)
 
@@ -100,8 +100,39 @@ def rows_to_facts(rows, kind="auto"):
                             "evidence": sorted({str(e) for e in (r.get("evidence") or []) if e})} for r in rows}
 
 
-def parse_plan(text, reason_codes=REASON_CODES):
-    m = re.search(r"\{.*\}", text, re.S); obj = json.loads(m.group(0)) if m else {}
+def _plan_objects(text):
+    """Top-level JSON objects in a model reply, in order, that look like a whole plan. Used only
+    when the whole reply is not one object, e.g. a plan, a 'Wait, ...' self-correction, then a second plan."""
+    dec, out, i = json.JSONDecoder(), [], 0
+    while (j := text.find("{", i)) >= 0:
+        try:
+            obj, end = dec.raw_decode(text, j)
+        except ValueError:
+            i = j + 1
+            continue
+        # a whole plan, not a quoted fragment such as {"status": "abstain"} in prose: status, explanation, and a
+        # tool or reasons key (the reply format of build_system asks for all of them)
+        if isinstance(obj, dict) and {"status", "explanation"} <= obj.keys() and ("tool" in obj or "reasons" in obj):
+            out.append(obj)
+        i = end
+    return out
+
+
+def parse_plan(text, reason_codes=REASON_CODES, info=None):
+    """The plan in a model reply. First the original rule (the span from the first '{' to the last '}' is one JSON
+    object), so a reply holding one object parses exactly as before. Only when that fails: the LAST top-level plan
+    object in the reply (the model's own correction); info['plans_in_reply'] records how many there were. The chosen
+    plan still goes through every check (G1, Q4, coverage, evidence)."""
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        obj = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        plans = _plan_objects(text)
+        if not plans:
+            raise
+        obj = plans[-1]
+        if info is not None:
+            info["plans_in_reply"] = len(plans)
     status = obj.get("status", "answer"); status = status if status in ("answer", "abstain", "clarify") else "answer"
     return (status, [r for r in obj.get("reasons", []) if r in reason_codes], obj.get("explanation", ""), obj.get("tool"),
             obj.get("args") or {}, (obj.get("cypher") or "").strip().strip("`").rstrip(";"))
@@ -113,7 +144,7 @@ class S(TypedDict, total=False):
     error: Optional[str]; retries: int; rows: list; facts: dict; model_calls: int; timings: dict
     tokens: dict; cache: dict; plan_out: dict; checks: list; coverage_error: Optional[str]
     frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool
-    list_total: Optional[int]
+    list_total: Optional[int]; db_unavailable: bool; unavailable_kind: str; chat: str; after_clarify: bool
 
 
 ROUTES = ("auto",)  # routes open to callers; "template_only" and "free_cypher_only" are reserved for the comparison view
@@ -140,7 +171,8 @@ def g1_span_check(st, out):
     if res["notes"]:
         out["checks"] = list(dict.fromkeys(list(st.get("checks") or []) + res["notes"]))
     if res["clarify"]:
-        out.update(status="clarify", reasons=res["clarify"]["reasons"], explanation=res["clarify"]["explanation"], error=None)
+        out.update(status="clarify", reasons=res["clarify"]["reasons"], explanation=res["clarify"]["explanation"],
+                   options=res["clarify"].get("options") or [], error=None)
     return out
 
 
@@ -167,6 +199,17 @@ def frame_gate(st):
     """Q1 + Q3 (tools/qframe.py): frame the user's own text; an aggregate over a topic with no structured field
     is answered with a topic_scope clarify before any planner call. Pass-through decisions go to frame['decisions'],
     decisions that change or annotate the flow go to checks. Fail safe: any exception passes the question on unchanged."""
+    try:
+        kind = turns.classify(st.get("frame_text") or st["question"])
+    except Exception:
+        kind = None
+    if kind == "thanks" and st.get("after_clarify"):
+        kind = None      # "ok" / "sure" right after a clarify confirms it: the planner sees the merged question
+    if kind:     # greeting, thanks, goodbye or a question about the assistant: a fixed reply, no planner call
+        r = turns.reply(kind)
+        return {"frame": None, "status": "abstain", "reasons": [], "explanation": r["explanation"], "chat": kind,
+                "options": r["options"], "tool": None, "args": {}, "error": None, "rows": [],
+                "checks": list(st.get("checks") or []) + [f"T: non-data turn ({kind}) -> fixed reply"]}
     try:
         fr = qframe.frame(st.get("frame_text") or st["question"], st.get("prior_texts"))
         cl, note = qframe.gate(fr)
@@ -239,6 +282,13 @@ def coverage_abstain(st, raw):
             "checks": list(st.get("checks") or []) + [f"coverage: {raw[:300]}"]}
 
 
+def db_down(st, e):
+    """Execution stopped by a database outage: no facts, no retry, a plain explanation (the raw error goes to checks)."""
+    return {"rows": [], "facts": {}, "error": f"DatabaseUnavailable: {type(e).__name__}", "db_unavailable": True,
+            "explanation": DB_CONFIG_TEXT if is_db_config_error(e) else DB_UNAVAILABLE_TEXT,
+            "checks": list(st.get("checks") or []) + [f"database unavailable: {type(e).__name__}: {str(e)[:200]}"]}
+
+
 def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_retries=2, cache=None):
     """LangGraph: plan -> template | free -> format, with retry on a failed check (same graph shape as notebook 06).
 
@@ -259,19 +309,28 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             return q4_check(st, kb_count_money_check(st, g1_span_check(st, {**copy.deepcopy(p), "error": None, "rows": [], "plan_out": p, "cache": hits})))
         human = f"Question {st['qid']}: {st['question']}\nContract: {st.get('contract', '')}\nValue type: {st.get('value_type', 'auto')}"
         if st.get("error"):
-            human += f"\n\nYour previous attempt failed: {st['error']}\nPrevious choice: tool={st.get('tool')} args={json.dumps(st.get('args'))}\nReturn a corrected JSON object."
+            if str(st["error"]).startswith("unparseable JSON"):
+                human += (f"\n\nYour previous reply could not be parsed: {st['error']}. It began:\n{(st.get('raw') or '')[:600]}\n"
+                          "Decide first, then return exactly one JSON object and nothing else (no text before or after it).")
+            else:
+                human += f"\n\nYour previous attempt failed: {st['error']}\nPrevious choice: tool={st.get('tool')} args={json.dumps(st.get('args'))}\nReturn a corrected JSON object."
         out = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
         um = getattr(out, "usage_metadata", None) or {}
         tok = dict(st.get("tokens") or {"in": 0, "out": 0})
         tok["in"] += int(um.get("input_tokens") or 0); tok["out"] += int(um.get("output_tokens") or 0)
         text = out.content if isinstance(out.content, str) else "\n".join(b.get("text", "") for b in out.content if isinstance(b, dict))
         try:
-            status, reasons, expl, tool, args, cypher = parse_plan(text, reason_codes)
+            info = {}
+            status, reasons, expl, tool, args, cypher = parse_plan(text, reason_codes, info)
             if not st["qid"].startswith("Q"): reasons = single_v2_reason(reasons, status)
             err = None if status != "answer" or tool else "no tool chosen"
             p = {"raw": text, "status": status, "reasons": reasons, "explanation": expl, "tool": tool, "args": args, "cypher": cypher}
-            return q4_check(st, kb_count_money_check(st, g1_span_check(st, {**p, "args": copy.deepcopy(args), "error": err, "rows": [],
+            res = q4_check(st, kb_count_money_check(st, g1_span_check(st, {**p, "args": copy.deepcopy(args), "error": err, "rows": [],
                                       "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": copy.deepcopy(p)})))
+            if info.get("plans_in_reply"):
+                res["checks"] = list(res.get("checks") or st.get("checks") or []) + [
+                    f"plan: parsed from a reply with extra text ({info['plans_in_reply']} plan object(s) found); the last one was used"]
+            return res
         except Exception as e:
             return {"raw": text, "status": "answer", "tool": None, "error": f"unparseable JSON: {type(e).__name__}", "rows": [],
                     "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": None}
@@ -301,13 +360,16 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
                     "error": None if res["rows"] or st.get("value_type") == "decimal" else "tool returned no rows"}
         except ToolClarification as e:
-            ids = [str(c.get("id", c)) for c in e.candidates]
+            ids = [str(c.get("id") or c.get("code") or c.get("ref") or "") if isinstance(c, dict) else str(c) for c in e.candidates]
             scope = "country_scope" if ids and all(len(i) == 2 and i.isupper() for i in ids) else "organisation_scope"
+            names = [str(c.get("name") or c.get("id") or c) if isinstance(c, dict) else str(c) for c in e.candidates]
             return {"rows": [], "status": "clarify", "reasons": [scope], "error": None,
-                    "explanation": f"{e}; candidates: " + ", ".join(ids[:5])}
+                    "explanation": str(e).rstrip(".") + ".", "options": names[:5]}
         except ToolCoverage as e:  # short-circuit: abstain now, no retry and no free_cypher fallback
             return {**coverage_abstain(st, str(e)), "coverage_error": str(e)[:300]}
         except Exception as e:
+            if is_db_unavailable(e):
+                return db_down(st, e)
             if is_coverage_error(e):
                 return {**coverage_abstain(st, str(e)), "coverage_error": str(e)[:300]}
             return {"rows": [], "error": f"{type(e).__name__}: {str(e)[:300]}"}
@@ -318,6 +380,8 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             rows, hit = cached_result(("cypher", st["cypher"]), lambda: run_cypher(st["cypher"]))
             st_cache = dict(st.get("cache") or {}, **({"result": True} if hit else {}))
         except Exception as e:
+            if is_db_unavailable(e):
+                return db_down(st, e)
             return {"rows": [], "error": f"free_cypher failed {type(e).__name__}: {str(e)[:300]}"}
         for r in rows:
             if set(r) != {"key", "value", "evidence"}:
@@ -345,7 +409,9 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         if st.get("error"): return "retry" if st.get("retries", 0) < max_retries else "format"
         return "free" if st["tool"] == "free_cypher" else "template"
 
-    def after_exec(st): return ("retry" if st.get("retries", 0) < max_retries else "format") if st.get("error") else "format"
+    def after_exec(st):
+        if st.get("db_unavailable"): return "format"          # a database outage is not fixed by another plan
+        return ("retry" if st.get("retries", 0) < max_retries else "format") if st.get("error") else "format"
 
     g = StateGraph(S)
     for n, f in [("plan", _timed("plan_ms", plan)), ("template", _timed("query_ms", run_template)),
@@ -354,7 +420,8 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         g.add_node(n, f)
     g.add_node("frame", _timed("frame_ms", frame_gate))
     g.set_entry_point("frame")
-    g.add_conditional_edges("frame", lambda st: "format" if st.get("status") == "clarify" else "plan", {"format": "format", "plan": "plan"})
+    g.add_conditional_edges("frame", lambda st: "format" if st.get("status") == "clarify" or st.get("chat") else "plan",
+                            {"format": "format", "plan": "plan"})
     g.add_conditional_edges("plan", after_plan, {"format": "format", "retry": "retry", "free": "free", "template": "template"})
     g.add_conditional_edges("template", after_exec, {"retry": "retry", "format": "format"})
     g.add_conditional_edges("free", after_exec, {"retry": "retry", "format": "format"})
@@ -376,9 +443,91 @@ def make_llm(name: str):
     return ChatOpenAI(model=model, api_key=key, base_url=url, temperature=0, max_tokens=1200, timeout=180)
 
 
+class DatabaseUnavailable(RuntimeError):
+    """The graph database cannot be reached (down, paused, wrong address or credentials). Never retried."""
+
+
+_DB_ERROR_NAMES = {"ServiceUnavailable", "SessionExpired", "AuthError", "DatabaseUnavailable", "gaierror"}
+_RT_DB_NOTE = re.compile(r"query failed: (ServiceUnavailable|SessionExpired|AuthError|DatabaseUnavailable)\b")
+DB_CONFIG_TEXT = ("The database rejected the connection settings, so this question cannot be answered. The site's "
+                  "database settings need to be checked; trying again will not help until then.")
+DB_UNAVAILABLE_TEXT = ("The database behind the graph is not reachable right now, so this question cannot be answered "
+                       "at the moment. Please try again in a few minutes. Questions that only need the question check "
+                       "or the keyword search still work.")
+
+
+SERVICE_UNAVAILABLE_TEXT = ("The answer service could not finish this question (the language model or another service did "
+                            "not respond). Nothing was answered from it. Please try again in a minute.")
+
+
+INTERNAL_ERROR_TEXT = ("Something went wrong inside the answer service while handling this question; nothing was "
+                       "answered from it. The error has been logged.")
+
+
+def is_model_service_error(e) -> bool:
+    """An error from the language model client (Anthropic / OpenAI-compatible SDK, or the HTTP layer under it)."""
+    while e is not None:
+        mods = {c.__module__.split(".")[0] for c in type(e).__mro__}
+        if mods & {"anthropic", "openai", "httpx", "httpcore"}:
+            return True
+        e = e.__cause__ or e.__context__
+    return False
+
+
+def is_db_unavailable(e) -> bool:
+    """True for a connection-level database failure (any exception in the cause chain), never for a query error."""
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if {c.__name__ for c in type(e).__mro__} & _DB_ERROR_NAMES:
+            return True
+        if isinstance(e, RuntimeError) and str(e).startswith("Neo4j connection"):   # retrieval/db.py: missing settings
+            return True
+        if _RT_DB_NOTE.search(str(e)):      # rt_* tools turn a driver error into a note ("query failed: ServiceUnavailable")
+            return True
+        e = e.__cause__                     # explicit causes only: an unrelated error raised in an except block is not an outage
+    return False
+
+
+def is_db_config_error(e) -> bool:
+    """A database outage that is really a settings problem (wrong password): reported as such, not as 'try later'."""
+    while e is not None:
+        if "AuthError" in {c.__name__ for c in type(e).__mro__} or "query failed: AuthError" in str(e):
+            return True
+        e = e.__cause__
+    return False
+
+
+def lazy_neo4j(retry_after_s: float = 30.0):
+    """(state, run_cypher): the driver is created on the first query, not when the engine starts, so a database that is
+    down never stops the engine (the question frame, keyword search, clarify and abstain need no database). After a
+    failed connection, queries fail at once with DatabaseUnavailable for retry_after_s, then the next one tries again."""
+    import threading
+    state = {"driver": None, "run": None, "down_until": 0.0, "lock": threading.Lock()}
+
+    def connect():
+        with state["lock"]:          # one connection attempt at a time (the web server shares one Engine across threads)
+            if state["run"] is None:
+                if time.time() < state["down_until"]:
+                    raise DatabaseUnavailable("database unavailable (recent connection failure)")
+                try:
+                    state["driver"], state["run"] = connect_neo4j()
+                except Exception as e:
+                    state["down_until"] = time.time() + retry_after_s
+                    raise DatabaseUnavailable(f"database unavailable: {type(e).__name__}") from e
+        return state["run"]
+
+    def run_cypher(q, params=None):
+        guard_query(q)
+        return (state["run"] or connect())(q, params)
+    state["connect"] = connect
+    return state, run_cypher
+
+
 def connect_neo4j():
     from neo4j import GraphDatabase, Query, READ_ACCESS
-    driver = GraphDatabase.driver(os.environ["NEO4J_URI"], auth=(os.environ["NEO4J_USERNAME"], os.environ["NEO4J_PASSWORD"]))
+    driver = GraphDatabase.driver(os.environ["NEO4J_URI"], auth=(os.environ["NEO4J_USERNAME"], os.environ["NEO4J_PASSWORD"]),
+                                  connection_timeout=10)
     driver.verify_connectivity()
     db = os.environ.get("NEO4J_DATABASE") or "neo4j"
 
@@ -393,13 +542,17 @@ class Engine:
     """One model, one graph, one router. ask() returns the answer contract plus provenance."""
 
     def __init__(self, model: str = DEFAULT_MODEL, env_path: Path = FA26 / ".env", run_cypher=None, llm=None,
-                 snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False):
+                 snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False, eager_db: bool = False):
+        """eager_db: connect now and raise if the database is down (benchmark runs fail fast instead of recording
+        every question as a failed answer); the web server leaves it False so the site works without the database."""
         load_dotenv(env_path, override=False)
         self.model = model
         self.llm = llm or make_llm(model)
-        self.driver = None
+        self._db = {"driver": None}
         if run_cypher is None:
-            self.driver, run_cypher = connect_neo4j()
+            self._db, run_cypher = lazy_neo4j()     # connects on the first graph query (engine starts without the DB)
+            if eager_db:
+                self._db["connect"]()
         self.run_cypher = run_cypher
         self.cache = {"plan": {}, "result": {}} if cache else None
         self.router = build_router(self.llm, run_cypher, cache=self.cache)
@@ -408,7 +561,7 @@ class Engine:
         self._n = 0
 
     def ask(self, question: str, qid: str | None = None, route: str = "auto", contract: str = "", value_type: str = "auto",
-            frame_text: str | None = None, prior_texts: list | None = None) -> dict:
+            frame_text: str | None = None, prior_texts: list | None = None, after_clarify: bool = False) -> dict:
         """route: only "auto" (the planner decides) is open; other values raise ValueError.
         contract / value_type: the public benchmark fields (Q01-Q20 carry them); empty for live questions.
         frame_text / prior_texts (follow-up threads): the user's own latest words and earlier turns. The question
@@ -421,9 +574,17 @@ class Engine:
         try:
             st = self.router.invoke({"qid": qid, "question": question, "contract": contract or "", "value_type": value_type or "auto",
                                      "retries": 0, "model_calls": 0, "tokens": {"in": 0, "out": 0}, "cache": {},
-                                     "frame_text": frame_text or question, "prior_texts": list(prior_texts or [])})
-        except Exception as e:
-            st = {"status": "answer", "facts": {}, "reasons": [], "error": f"{type(e).__name__}: {str(e)[:200]}", "retries": 0}
+                                     "frame_text": frame_text or question, "prior_texts": list(prior_texts or []),
+                                     "after_clarify": bool(after_clarify)})
+        except Exception as e:     # outside a checked step: database, model service, or a bug (logged with its traceback)
+            kind = "database" if is_db_unavailable(e) else "service" if is_model_service_error(e) else "internal"
+            if kind == "internal":
+                import traceback
+                print(f"[engine] {qid} internal error:\n{traceback.format_exc()}", flush=True)
+            st = {"status": "answer", "facts": {}, "reasons": [], "error": f"{type(e).__name__}: {str(e)[:200]}", "retries": 0,
+                  "unavailable_kind": kind,
+                  "explanation": {"database": DB_CONFIG_TEXT if is_db_config_error(e) else DB_UNAVAILABLE_TEXT,
+                                  "service": SERVICE_UNAVAILABLE_TEXT, "internal": INTERNAL_ERROR_TEXT}[kind]}
         total_ms = round((time.time() - t0) * 1000, 1)
         timings = dict(st.get("timings") or {})
         timings["total_ms"] = total_ms
@@ -440,10 +601,22 @@ class Engine:
                "cache": {"plan": bool((st.get("cache") or {}).get("plan")), "result": bool((st.get("cache") or {}).get("result"))},
                "checks": st.get("checks") or [],
                "frame": qframe.public(st["frame"]) if st.get("frame") else None,
-               "options": (st.get("options") or []) if status == "clarify" else [],
+               "options": (st.get("options") or []) if status == "clarify" or st.get("chat") else [],
+               "chat": st.get("chat"),
                "list_total": st.get("list_total") if status == "answer" else None,
-               "understood_as": qframe.render_plan(st.get("tool"), st.get("args")) if status == "answer" and st.get("tool") else None,
+               "unavailable": "database" if st.get("db_unavailable") else st.get("unavailable_kind"),
+               "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
+                                if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,
                "path": ("free_cypher" if st.get("tool") == "free_cypher" else "tool") if status == "answer" and st.get("tool") else status}
+        if (status == "abstain" and not out["chat"] and not prior_texts
+                and turns.off_topic([question, frame_text or question], out["reasons"],
+                                    [out["frame"], qframe.public(qframe.frame(question))])):
+            # the planner abstained on words that carry nothing of the data: same friendly reply; its reason and
+            # wording stay in the answer (shown under Details), status and reasons are unchanged
+            r = turns.reply("off_topic")
+            out.update(chat="off_topic", detail=out["explanation"], explanation=r["explanation"], options=r["options"])
+        out["sentence"] = (say.sentence(out["tool"], out["args"], out["facts"], out["list_total"])
+                           if status == "answer" and out["facts"] and not out["error"] else None)
         out["evidence_count"] = sum(len(f["evidence"]) for f in out["facts"].values())
         bad = invalid_reasons(out["reasons"], OUTPUT_REASON_CODES)
         if bad:
@@ -469,9 +642,13 @@ class Engine:
                 self._rows[name] = list(csv.DictReader(fh))
         return self._rows[name]
 
+    @property
+    def driver(self):
+        return self._db.get("driver")
+
     def close(self):
         if self.driver: self.driver.close()
 
 
-__all__ = ["Engine", "build_router", "build_system", "make_llm", "connect_neo4j", "REASON_CODES", "OUTPUT_REASON_CODES",
+__all__ = ["Engine", "build_router", "build_system", "make_llm", "connect_neo4j", "lazy_neo4j", "DatabaseUnavailable", "REASON_CODES", "OUTPUT_REASON_CODES",
            "DEFAULT_MODEL", "ROUTES"]

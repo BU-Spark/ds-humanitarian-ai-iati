@@ -50,29 +50,89 @@ CLARIFY_OPTIONS = {
     "CURRENCY_BASIS_REQUIRED": ["In USD", "In GBP"],
     "organisation_scope": [],          # resolver candidates are used instead; a fixed list could name the wrong organisation
     "country_scope": [],
-    "topic_scope": [],                 # options come from the engine (answer.options / "candidates:")
+    "topic_scope": [],                 # options come from the engine (answer.options)
     "PERIOD_REQUIRED": ["Across all dates", "In 2020", "In 2021"],
 }
 
 
 PUBLISHER_NAMES = ("Oxfam GB", "Oxfam America", "WFP")
+_SCOPE_REASONS = ("organisation_scope", "country_scope")
 
 
 def clarify_options(answer: dict) -> list[str]:
-    """Candidate names from the resolver first (they are exact), then publishers the engine itself named as the
-    possible meanings, then the fixed options for the reason codes."""
+    """Buttons for a clarify: the engine's structured options first (topic actions; the names an ambiguous
+    organisation or country could mean, sent as "I mean <name>"), then the fixed options for the reason codes.
+    Nothing is parsed out of the explanation text."""
     if answer.get("status") != "clarify":
         return []
-    out, expl = [], answer.get("explanation") or ""
-    out += [o for o in (answer.get("options") or []) if isinstance(o, str) and o.strip()][:5]   # engine options (topic_scope)
-    m = re.search(r"candidates:\s*(.+)$", expl)
-    if m:
-        out += [c.strip() for c in m.group(1).split(",") if c.strip() and c.strip() not in out][:5]
-    if "organisation_scope" in (answer.get("reasons") or []):
-        out += [f"I mean {n}" for n in PUBLISHER_NAMES if n.lower() in expl.lower()]
-    for r in answer.get("reasons") or []:
-        out += [o for o in CLARIFY_OPTIONS.get(r, []) if o not in out]
+    reasons = answer.get("reasons") or []
+    scope = any(r in _SCOPE_REASONS for r in reasons)
+    out = []
+    for o in (answer.get("options") or [])[:5]:
+        if isinstance(o, str) and o.strip():
+            o = o.strip()
+            out.append(f"I mean {o}" if scope and not o.lower().startswith("i mean") else o)
+    if "organisation_scope" in reasons and not out:
+        expl = (answer.get("explanation") or "").lower()
+        out += [f"I mean {n}" for n in PUBLISHER_NAMES if n.lower() in expl]
+    first = next((r for r in reasons if CLARIFY_OPTIONS.get(r)), None)   # one detail at a time: the question asks about
+    if first and not out:                                                 # the first reason, so only its buttons are shown
+        out += list(CLARIFY_OPTIONS[first])
     return out[:6]
+
+
+# The clarify shown to the user: why (one short statement) + one direct question. Reason codes never appear in it;
+# the page shows them under "Details" together with the engine's own wording.
+CLARIFY_QUESTIONS = {
+    "funding_scope": "Which money measure do you mean: expenditure, disbursements, commitments or incoming funds?",
+    "FUNDING_DEFINITION_REQUIRED": "Which money measure do you mean: expenditure, disbursements, commitments or incoming funds?",
+    "CURRENCY_BASIS_REQUIRED": "Which currency should the total be in?",
+    "PERIOD_REQUIRED": "Which period do you mean?",
+    "organisation_scope": "Which organisation do you mean?",
+    "country_scope": "Which country do you mean?",
+}
+def _code_pattern():
+    """Only the engine's own reason codes are removed (never other tokens with underscores, such as FY_2021 or an IATI
+    identifier), together with brackets, backticks or a 'code:' label around them."""
+    try:
+        from ask import OUTPUT_REASON_CODES as codes
+    except Exception:
+        codes = list(CLARIFY_QUESTIONS) + ["topic_scope", "coverage_unavailable", "NEEDS_DATA_MISSING", "HISTORY_UNAVAILABLE",
+                                           "RAW_XML_UNAVAILABLE", "outcomes_unavailable", "misuse_unavailable"]
+    alt = "|".join(sorted(map(re.escape, codes), key=len, reverse=True))
+    return re.compile(rf"\s*[(\[`]*\s*(?:(?:reason\s+)?codes?\s*[:=]\s*)?`?(?<![A-Za-z0-9_])(?:{alt})(?![A-Za-z0-9_])`?\s*[)\]`]*", re.I)
+
+
+_CODE = _code_pattern()
+
+
+def _topic_question(options: list[str]) -> str:
+    if any(o.startswith("List ") for o in options):
+        return "Would you like the list of activities that mention it instead?"
+    if options:
+        return "Would you like the count for the closest classification instead?"
+    return "Could you ask about a country, an organisation, a sector or a year instead?"
+
+
+def phrase_clarify(answer: dict, options: list[str]) -> str:
+    """Plain text for a clarify, ending with a question mark: the engine's explanation without reason codes or a
+    'candidates:' tail, then one question for the reason (unless the explanation already is a question)."""
+    why = re.sub(r"[;.]?\s*candidates\s*:.*$", ".", (answer.get("explanation") or "").strip(), flags=re.S | re.I)
+    why = _CODE.sub(" ", why)
+    why = re.sub(r"\s*\(\s*\)|\s*\[\s*\]|``", "", why)
+    why = re.sub(r"\s+([,.;:?!])", r"\1", re.sub(r"\s{2,}", " ", why)).strip()
+    why = re.sub(r"[\s:;,]+$", "", why).strip(" .") if not re.search(r"[A-Za-z0-9]", why) else re.sub(r"[\s:;,]+$", "", why)
+    if why.endswith("?"):
+        return why
+    if re.match(r"(which|what|who|how|do|does|did|is|are|would|could|should)\b", why, re.I):
+        return why.rstrip(".!") + "?"              # the engine already asked; only the question mark was missing
+    reasons = answer.get("reasons") or []
+    q = next((CLARIFY_QUESTIONS[r] for r in reasons if r in CLARIFY_QUESTIONS), None)
+    if q is None:
+        q = _topic_question(options) if "topic_scope" in reasons else "Could you say a little more about what you mean?"
+    if why and not why.endswith((".", "!")):
+        why += "."
+    return f"{why} {q}".strip()
 
 
 def rewrite(llm, history: list[str], follow_up: str) -> tuple[str, dict]:
@@ -89,6 +149,91 @@ def rewrite(llm, history: list[str], follow_up: str) -> tuple[str, dict]:
     except Exception:
         q = ""
     return (q if 3 <= len(q) <= 500 else follow_up), usage
+
+
+# ---------------------------------------------------------------------------------------- clarification slots --
+# Step 6 (2026-12-01): an answer to a clarify is merged by rule, not by the model. Each answer fills one slot of the
+# question being clarified; a later answer to the same slot overwrites it; a turn that is not only a slot answer starts
+# a new subject and clears the slots. The standalone question is rebuilt from the clarified question and the slots, so a
+# detail given two turns ago is never lost.
+MEASURES = {"expenditure": "expenditure", "expenditures": "expenditure", "disbursement": "disbursements",
+            "disbursements": "disbursements", "commitment": "commitments", "commitments": "commitments",
+            "incoming funds": "incoming funds", "incoming fund": "incoming funds"}
+_MEASURE_RX = re.compile(r"\b(" + "|".join(sorted(map(re.escape, MEASURES), key=len, reverse=True)) + r")\b", re.I)
+_ALL_DATES = re.compile(r"\b(across all dates|all dates|all years|all time|any date|any year|every year|no date limit)\b", re.I)
+_YEAR = re.compile(r"\b(19[89]\d|20[0-4]\d)\b")
+_CUR = re.compile(r"\b(USD|GBP|EUR|CAD|CHF|SEK|NOK|DKK|AUD|JPY)\b", re.I)
+_NAMES = {"oxfam gb": ("organisation", "Oxfam GB"), "oxfam america": ("organisation", "Oxfam America"),
+          "wfp": ("organisation", "WFP"), "democratic republic of the congo": ("country", "Democratic Republic of the Congo")}
+_FILLER = re.compile(r"\b(i mean|i meant|we mean|mean|meant|please|pls|the|in|only|use|using|just|ok|okay|yes|sure|for|"
+                     r"of|amounts?|currency|period|dates?|years?|measure|transactions?|across|all|time|any|every)\b", re.I)
+_NEGATION = re.compile(r"\b(no|not|without|except|instead|rather)\b", re.I)
+REASON_SLOT = {"funding_scope": "measure", "FUNDING_DEFINITION_REQUIRED": "measure", "CURRENCY_BASIS_REQUIRED": "currency",
+               "PERIOD_REQUIRED": "period", "organisation_scope": "organisation", "country_scope": "country"}
+
+
+def parse_slots(text: str, asked=None):
+    """{slot: value} when the turn is ONLY an answer to a clarify ("I mean expenditure", "In USD", "Across all dates",
+    "In 2021", "I mean Oxfam GB"), else None. Nothing else may be left once slot words are removed; a negation
+    ("no USD", "not 2020") or a second value for one slot is never a simple answer. asked: the slots the last clarify
+    asked for; the answer must fill one of them."""
+    t = (text or "").strip()
+    if not t or len(t) > 80 or _NEGATION.search(t):
+        return None
+    slots, rest = {}, t
+    for rx, slot, val in ((_MEASURE_RX, "measure", lambda m: MEASURES[m.group(1).lower()]),
+                          (_ALL_DATES, "period", lambda m: "across all dates"),
+                          (_YEAR, "period", lambda m: f"in {m.group(1)}"),
+                          (_CUR, "currency", lambda m: m.group(1).upper())):
+        m = rx.search(rest)
+        if m:
+            if slot in slots or rx.search(rest[:m.start()] + " " + rest[m.end():]):   # two values for one slot
+                return None
+            slots[slot] = val(m)
+            rest = rest[:m.start()] + " " + rest[m.end():]
+    low = rest.lower()
+    for name, (slot, val) in sorted(_NAMES.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(name)}\b", low):
+            slots[slot] = val
+            low = re.sub(rf"\b{re.escape(name)}\b", " ", low)
+    left = re.sub(r"[^a-z0-9]+", " ", _FILLER.sub(" ", low)).strip()
+    if not slots or left:
+        return None
+    if asked is not None and not (set(slots) & set(asked)):
+        return None
+    return slots
+
+
+_ORG_AMBIG = re.compile(r"\b[Oo]xfam\b(?!\s+(?:[A-Z]\w*|gb|america|us|usa|uk)\b)")
+_CONGO_AMBIG = re.compile(r"(?<!republic of the )(?<!\bdr )\b[Cc]ongo\b(?!\s+[A-Z])")
+_BASE_MEASURE = re.compile(r"\b(expenditures?|disbursements?|commitments?|incoming funds?)\b", re.I)
+_BASE_PERIOD = re.compile(r"\b(?:in |during |for )?(?:19[89]\d|20[0-4]\d)\b|\b(?:recently|recent|lately|across all dates)\b", re.I)
+
+
+def _put(q: str, rx, value: str, append: str) -> str:
+    """Replace the base's own value for a slot (so the question never holds two), else append."""
+    return rx.sub(value, q, count=1) if rx.search(q) else f"{q}, {append}"
+
+
+def compose(base: str, slots: dict):
+    """The clarified question rebuilt with its slots, or None when a slot cannot be placed (the caller then falls back
+    to the model rewrite). A value the base already states for a slot is replaced, never repeated."""
+    q = (base or "").strip().rstrip("?").strip()
+    if slots.get("organisation"):
+        if not _ORG_AMBIG.search(q):
+            return None
+        q = _ORG_AMBIG.sub(slots["organisation"], q, count=1)
+    if slots.get("country"):
+        if not _CONGO_AMBIG.search(q):
+            return None
+        q = _CONGO_AMBIG.sub(slots["country"], q, count=1)
+    if slots.get("measure"):
+        q = _BASE_MEASURE.sub(slots["measure"], q, count=1) if _BASE_MEASURE.search(q) else f"{q}, counting {slots['measure']}"
+    if slots.get("currency"):
+        q = _put(q, _CUR, slots["currency"], f"in {slots['currency']}")
+    if slots.get("period"):
+        q = _put(q, _BASE_PERIOD, slots["period"], slots["period"])
+    return q + "?"
 
 
 class ThreadStore:
@@ -125,4 +270,4 @@ class ThreadStore:
             return len(t["turns"])
 
 
-__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS"]
+__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose"]

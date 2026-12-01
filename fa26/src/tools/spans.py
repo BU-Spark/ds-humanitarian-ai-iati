@@ -28,8 +28,9 @@ PUBLISHER_SPANS = {
 }
 PUBLISHER_VALUES = {**{s: k for k, v in PUBLISHER_SPANS.items() for s in v},
                     "oxfam great britain": "oxfamgb", "world food programme": "wfp"}
+# (pattern, reason, explanation, options): the options are shown as buttons, never written into the explanation
 AMBIGUOUS_PUBLISHER = (r"\boxfam\b", "organisation_scope",
-                       "'Oxfam' could mean Oxfam GB or Oxfam America; candidates: Oxfam GB, Oxfam America")
+                       "'Oxfam' could mean Oxfam GB or Oxfam America.", ["Oxfam GB", "Oxfam America"])
 
 # country lexicon: ISO-2 code (matched case-sensitively, upper case only), ISO-3, English name, aliases.
 # Bare "congo" is deliberately NOT a CD span: it is the ambiguous mention.
@@ -44,8 +45,8 @@ _ISO3 = {"SD": "SDN", "SS": "SSD", "YE": "YEM", "PS": "PSE", "NG": "NGA", "SO": 
          "CD": "COD", "HT": "HTI", "LB": "LBN", "MG": "MDG", "MM": "MMR", "ML": "MLI"}
 AMBIGUOUS_COUNTRY = (r"\bcongo\b", "country_scope",
                      "'Congo' could mean the Democratic Republic of the Congo (CD, a hotspot in this snapshot) or the "
-                     "Republic of the Congo (CG, not in this snapshot); candidates: Democratic Republic of the Congo, "
-                     "Republic of the Congo")
+                     "Republic of the Congo (CG, not in this snapshot).",
+                     ["Democratic Republic of the Congo"])   # CG is not in the snapshot: no button that would only loop
 
 
 def _country_spans(snapshot_dir: Path = SNAPSHOT_DIR) -> dict[str, list[str]]:
@@ -96,11 +97,11 @@ def _values(args: dict, names) -> list[tuple[str, str]]:
 
 
 def check(question: str, tool: str | None, args: dict) -> dict:
-    """-> {"clarify": None | {"reasons": [code], "explanation": str}, "notes": [str]}."""
+    """-> {"clarify": None | {"reasons": [code], "explanation": str, "options": [str]}, "notes": [str]}."""
     res = {"clarify": None, "notes": []}
     if not tool or tool == "free_cypher" or not isinstance(args, dict):
         return res
-    for names, spans, values, codes_upper, (amb, reason, expl) in (
+    for names, spans, values, codes_upper, (amb, reason, expl, opts) in (
             (PUBLISHER_ARGS, PUBLISHER_SPANS, PUBLISHER_VALUES, False, AMBIGUOUS_PUBLISHER),
             (COUNTRY_ARGS, COUNTRY_SPANS, COUNTRY_VALUES, True, AMBIGUOUS_COUNTRY)):
         vals = _values(args, names)
@@ -112,7 +113,7 @@ def check(question: str, tool: str | None, args: dict) -> dict:
             if key in supported:
                 continue
             if re.search(amb, rest):
-                res["clarify"] = res["clarify"] or {"reasons": [reason], "explanation": expl}
+                res["clarify"] = res["clarify"] or {"reasons": [reason], "explanation": expl, "options": list(opts)}
                 res["notes"].append(f"G1: {arg}={v!r} not supported by the question; ambiguous mention -> clarify {reason}")
             else:
                 res["notes"].append(f"G1: {arg}={v!r} not supported by a span of the question (no ambiguous mention; unchanged)")

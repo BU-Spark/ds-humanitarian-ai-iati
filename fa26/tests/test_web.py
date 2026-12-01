@@ -212,8 +212,8 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(clarify_options({"status": "clarify", "reasons": ["topic_scope"], "options": ["List activities that mention x"],
                                           "explanation": "No field. candidates: List activities that mention x"}),
                          ["List activities that mention x"])
-        a = {"status": "clarify", "reasons": ["organisation_scope"], "explanation": "ambiguous; candidates: GB-CHC-202918, US-EIN-23-7069110"}
-        self.assertEqual(clarify_options(a), ["GB-CHC-202918", "US-EIN-23-7069110"])
+        a = {"status": "clarify", "reasons": ["organisation_scope"], "explanation": "ambiguous.", "options": ["Oxfam GB", "Oxfam America"]}
+        self.assertEqual(clarify_options(a), ["I mean Oxfam GB", "I mean Oxfam America"])   # structured, never parsed from text
         self.assertIn("I mean expenditure", clarify_options({"status": "clarify", "reasons": ["funding_scope"]}))
         self.assertEqual(clarify_options({"status": "answer"}), [])
         o = clarify_options({"status": "clarify", "reasons": ["organisation_scope"],

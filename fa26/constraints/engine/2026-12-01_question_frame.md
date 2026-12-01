@@ -14,6 +14,8 @@ Adds to `2026-11-20_answer-safety.md` (ANS-2, ANS-4, ANS-5); replaces nothing. C
 | QF-7 | Q4 plan check: every structured span must be bound by the plan (template arguments; free-Cypher filter literals). Ambiguous and unbound means clarify; other unbound spans get one retry. An aggregate over keyword matching (CONTAINS / regex / full text) is blocked into `topic_scope`. A list question answered by a scalar count is retried. | enforced | `tests/test_qframe.py` |
 | QF-8 | A list over a topic where kb_search finds nothing is an answer with no facts, plus the caveat that keyword search may miss records in other languages. It is never shown as a failure or a zero. | enforced | `tests/test_qframe.py`, UI mock test |
 | QF-9 | Offline gate before any engine change: on the 46 gold answer plans the topic stays null and Q4 gives 0 blocks, retries or clarifies; `build_system()` stays byte-identical. | manual | gate scripts (regression and development splits only) |
+| QF-10 | Vague period: an aggregate whose only time words are vague ("recent", "recently", "lately", "these days", "the last few months") and that names no year or date gets a `PERIOD_REQUIRED` clarify before the planner. "latest" and "currently" are not vague words here. A topic is asked about first. | enforced | `tests/test_step1_parse_words.py` |
+| QF-11 | Plan parsing: a reply holding one JSON object parses exactly as before. Only when that fails, the last top-level object with a `status` key is used (the model's own correction), with a check line saying so; the plan still passes G1, Q4 and every other check. An unparseable reply is retried with a message asking for exactly one JSON object. | enforced | `tests/test_step1_parse_words.py` |
 
 **Evidence.** Exam v2: SEVERE answers fell from 16 to 18 per run (before) to 0 on the v3 frame. B60 regression and development run: 0 breaks against A0.
 
@@ -22,3 +24,4 @@ Adds to `2026-11-20_answer-safety.md` (ANS-2, ANS-4, ANS-5); replaces nothing. C
 - A scheme word next to a different topic ("school gardens in the DAC list") still gates.
 - French and Spanish sector names are not in the lexicon; only the English snapshot names are.
 - Q4 binding uses regex over the Cypher text, not a parser.
+- Misspellings are covered only by a short fixed list (recieve, recive and similar); there is no fuzzy matching, on purpose.

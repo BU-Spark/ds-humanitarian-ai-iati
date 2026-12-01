@@ -27,7 +27,8 @@ class SpanCheckTests(unittest.TestCase):
     def test_bare_oxfam_with_affiliate_chosen_clarifies(self):
         r = spans.check("Which Oxfam projects do school meals?", "kb_search", {"query": "school meals", "publisher": "oxfamgb"})
         self.assertEqual(r["clarify"]["reasons"], ["organisation_scope"])
-        self.assertTrue(r["clarify"]["explanation"].endswith("candidates: Oxfam GB, Oxfam America"))
+        self.assertEqual(r["clarify"]["options"], ["Oxfam GB", "Oxfam America"])
+        self.assertNotIn("candidates:", r["clarify"]["explanation"])
 
     def test_named_affiliates_and_wfp_pass(self):
         for q, a in (("How many Oxfam GB activities?", {"publisher": "oxfamgb"}),
@@ -75,7 +76,7 @@ class EngineG1FTests(unittest.TestCase):
         eng, calls = self.make([plan("kb_search", {"query": "school meals", "publisher": "oxfamgb"})])
         out = eng.ask("Which Oxfam projects run school meals?", qid="V2Q900")
         self.assertEqual((out["status"], out["reasons"]), ("clarify", ["organisation_scope"]))
-        self.assertIn("candidates: Oxfam GB, Oxfam America", out["explanation"])
+        self.assertEqual(out["options"], ["Oxfam GB", "Oxfam America"])
         self.assertEqual((calls, out["model_calls"], out["facts"]), ([], 1, {}))
         self.assertTrue(out["checks"])
 
@@ -97,7 +98,7 @@ class EngineG1FTests(unittest.TestCase):
         eng, calls = self.make([plan("count_activities", {"country_code": "CD"})])
         out = eng.ask("How many activities target Congo?", qid="V2Q901")
         self.assertEqual((out["status"], out["reasons"], calls), ("clarify", ["country_scope"], []))
-        self.assertIn("candidates:", out["explanation"])
+        self.assertEqual(out["options"], ["Democratic Republic of the Congo"])
 
     def test_drc_unchanged(self):
         eng, calls = self.make([plan("count_activities", {"country_code": "CD"})])

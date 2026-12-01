@@ -46,7 +46,7 @@ def norm(text: str) -> str:
 # ------------------------------------------------------------------------------------------- intent --
 # strong aggregate cues first; list cues next; money nouns make an aggregate only when no list cue is present.
 _AGG_STRONG = re.compile(r"\b(how many|number of|count|counts|counting|total|totals|totale?s?|sum|sums|somme|suma|"
-                         r"how much|average|mean|median|share|percentage|percent|proportion|ratio|fraction|"
+                         r"how much|average|(?<!\bi )(?<!\byou )(?<!\bwe )(?<!\bthey )(?<!\bdo )(?<!\bdoes )mean|median|share|percentage|percent|proportion|ratio|fraction|"
                          r"most|least|fewest|best|worst|meilleure?s?|mejor(?:es)?|peor(?:es)?|top|rank|ranks|ranked|ranking|largest|biggest|highest|lowest|smallest|"
                          r"combien|nombre d[e ]|nombre des|montant|le plus|la plus|les plus|le moins|la moins|"
                          r"moyenne|pourcentage|quelle part|la part|"
@@ -57,6 +57,12 @@ _LIST = re.compile(r"^[\W_]*(which|list|show|name|give me|enumerate|what (projec
                    r"quel|quels|quelle|quelles|liste[rz]?|montre[rz]?|cual|cuales|que proyectos|que actividades|lista[r]?|muestra[r]?)\b"
                    r"|\b(list|show me|which)\b")
 _AT_LEAST = re.compile(r"\b(at least|at most|au moins|al menos)\b")
+# vague time words: not a topic; an aggregate with one of them and no year or date asks for the period (Q3).
+# Kept narrow on purpose: "latest", "currently" and "(the) most recent" name a date extreme or a status, not a vague
+# period, and are not matched here.
+_VAGUE_PERIOD = re.compile(r"\b((?<!\bmost )recent|recently|lately|nowadays|these days|"
+                           r"recemment|dernierement|ces derniers mois|recientemente|ultimamente|"
+                           r"(?:in |over )?(?:the )?(?:last|past) (?:few|couple of|several) (?:days|weeks|months|years))\b")
 
 
 def intent_of(text: str) -> str:
@@ -81,7 +87,7 @@ a an the of in on at to for from by with without and or but not no nor is are wa
 have has had having this that these those there here it its they them their we our us you your i me my he she his her
 which what who whom whose when where why how each every all any some both either per across among between into over under
 than then so as if also only just very more many much few one two three four five least most currently current
-before after since until during out
+before after since until during out within
 le la les l un une des de du d et ou en au aux dans sur pour par avec sans que qui quoi est sont a ont ce cette ces il ils
 elle elles leur leurs se sa son ses y qu quel quelle quels quelles ou comment pourquoi quand t existe existent fait font
 ete etait sera combien ceux celles
@@ -100,6 +106,8 @@ includes occur occurs mark marked use uses used using level classification class
 belonging
 give gave given provide provided provides contribute contributed came come receive received support supported run runs
 running work works working denominated dated signed latest earliest among inclusive exclusive through
+receives receiving recieve recieves recieved recieving recive recived get gets got getting obtain obtained
+mean means meant recent
 show name tell about concern concerns concerning regarding mention mentions mentioning involve involves involving related
 projet projets activite activites organisation donnees financement aide pays annee annees
 proyecto proyectos actividad actividades organizacion organizaciones datos financiacion financiamiento ayuda pais paises
@@ -456,6 +464,8 @@ def _frame_one(text: str) -> dict:
             if pat.search(rest):
                 defer.append((code, cue))
                 rest = pat.sub("#", rest)
+    vague = [m.group(0) for m in _VAGUE_PERIOD.finditer(rest)]
+    rest = _VAGUE_PERIOD.sub(" ", rest)
     rest = _AT_LEAST.sub(" ", rest)
     rest = _AGG_STRONG.sub(" ", rest)
     rest = _AGG_MONEY.sub(" ", rest)
@@ -482,7 +492,8 @@ def _frame_one(text: str) -> dict:
             continue
         residual.append(tok)
     return {"intent": intent_of(text), "money_word": money_word(text), "_spans": found, "residual_terms": residual,
-            "topic": " ".join(residual) or None, "names": names, "defer": defer}
+            "topic": " ".join(residual) or None, "names": names, "defer": defer,
+            "vague_period": vague}
 
 
 def frame(text: str, prior_texts=None) -> dict:
@@ -589,9 +600,18 @@ def topic_clarify(topic: str, fr: dict, hits=None) -> dict:
         n_txt = f"{hits} {pub}activity" if hits == 1 else f"{hits} {pub}activities"
         expl += (f"Keyword search over titles and descriptions finds {n_txt} that mention it"
                  f"{where}; it {caveat}.")
-    if options:
-        expl += " candidates: " + ", ".join(options)
     return {"reasons": [GATE_REASON], "explanation": expl, "options": options}
+
+
+PERIOD_REASON = "PERIOD_REQUIRED"
+
+
+def period_clarify(fr: dict) -> dict:
+    """Q3: an aggregate that names its period only with a vague word ('recent', 'lately'). The options are the fixed
+    PERIOD_REQUIRED buttons of the web layer (web/threads.py CLARIFY_OPTIONS); none is offered here."""
+    word = fr["vague_period"][0]
+    return {"reasons": [PERIOD_REASON], "options": [],
+            "explanation": f"'{word}' does not name a period the data can filter on. Which period do you mean?"}
 
 
 def gate(fr: dict):
@@ -611,6 +631,8 @@ def gate(fr: dict):
         fams = sorted({c for c, _ in fr["defer"]})
         return None, f"Q3: abstain-family wording {[c for _, c in fr['defer']]} ({', '.join(fams)}) -> planner decides"
     if not fr["topic"]:
+        if fr.get("vague_period") and not kinds & {"year", "date"}:
+            return period_clarify(fr), f"Q3: aggregate with a vague period {fr['vague_period']} -> clarify {PERIOD_REASON}"
         return None, None
     note = f"Q3: aggregate over topic {fr['topic']!r}" + (" (inherited from an earlier turn)" if fr.get("inherited", {}).get("topic") else "")
     return topic_clarify(fr["topic"], fr, kb_hits(fr["topic"], fr)), note + " -> clarify topic_scope"
@@ -1022,11 +1044,13 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
     unbound = [s for s in fr["_spans"] if not is_bound(s, view)]
     for s in unbound:
         if s["kind"] == "publisher_ambiguous":
-            res.update(action="clarify", clarify={"reasons": ["organisation_scope"], "explanation": g1spans.AMBIGUOUS_PUBLISHER[2]})
+            res.update(action="clarify", clarify={"reasons": ["organisation_scope"], "explanation": g1spans.AMBIGUOUS_PUBLISHER[2],
+                                                 "options": list(g1spans.AMBIGUOUS_PUBLISHER[3])})
             res["notes"].append("Q4: ambiguous organisation 'Oxfam' left unbound by the plan -> clarify organisation_scope")
             return res
         if s["kind"] == "country_ambiguous":
-            res.update(action="clarify", clarify={"reasons": ["country_scope"], "explanation": g1spans.AMBIGUOUS_COUNTRY[2]})
+            res.update(action="clarify", clarify={"reasons": ["country_scope"], "explanation": g1spans.AMBIGUOUS_COUNTRY[2],
+                                                 "options": list(g1spans.AMBIGUOUS_COUNTRY[3])})
             res["notes"].append("Q4: ambiguous country 'Congo' left unbound by the plan -> clarify country_scope")
             return res
     if unbound:

@@ -214,7 +214,7 @@ const API={
   url(p){return (this.base||'').replace(/\/$/,'')+p;},
   async ask({question,model='default',route='auto'}){
     const r=await fetch(this.url('/api/ask'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,model,route})});
-    if(!r.ok){let m='HTTP '+r.status;try{m=(await r.json()).detail||m;}catch(e){}throw new Error(m);}return r.json();},
+    if(!r.ok){let m='HTTP '+r.status;try{const d=(await r.json()).detail;if(typeof d==='string')m=d;}catch(e){}throw Object.assign(new Error(m),{status:r.status});}return r.json();},
   async meta(){const r=await fetch(this.url('/api/meta'));if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
 };
 window.IATI_API=API;
@@ -257,11 +257,11 @@ function empty(svg,msg){clear(svg);const t=mk('text',{x:'50%',y:'50%','text-anch
 
 R.answer=()=>{const a=CUR.answer,v=CUR.views,box=document.getElementById('ansbody');
   const failed=a.status==='answer'&&(a.error||!(v.facts||[]).length);
-  const st=failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
+  const st=a.unavailable?[({database:'database not reachable',internal:'something went wrong'})[a.unavailable]||'service not reachable','warn']:failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
   let html=`<span class="dstatus ${st[1]}">${st[0]}</span>`;
   const facts=v.facts||[];
-  if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p><div class="reasons">${(a.reasons||[]).map(r=>`<code>${X(r)}</code>`).join('')}</div>`;}
-  else if(failed){html+=`<p class="expl">${X(FAIL_MSG)}</p>`;}
+  if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p>${(a.reasons||[]).length?`<details class="ddetail"><summary>Details</summary><div class="reasons">${a.reasons.map(r=>`<code>${X(r)}</code>`).join('')}</div></details>`:''}`;}
+  else if(failed){html+=`<p class="expl">${X(a.unavailable?(a.explanation||''):FAIL_MSG)}</p>`;}
   else if(facts.length===1){const f=facts[0];const n=Number(f.value);
     html+=`<div class="mega">${isMoney()?`<small>${X(v.currency||'')}</small>`:''}<span data-${isMoney()?'money':'count'}="${isNaN(n)?0:n}">${isNaN(n)?X(f.value):'0'}</span></div>`;
 }
@@ -410,8 +410,8 @@ R.poster=()=>{const a=CUR.answer,v=CUR.views,k=posterKind(a,v),p=PALS[k],bg=docu
     num.append(mo,nf(d,{maximumFractionDigits:0}),document.createTextNode(' '),nf(y,{useGrouping:false}));unitEl.textContent=f.key;an=cited;}
   else if(k==='zero'){num.appendChild(nf(0,{maximumFractionDigits:0}));unitEl.textContent=f.key+' · no matching rows';
     an=`No rows in the data match this question.${tables?' Searched '+tables+'.':''}`;}
-  else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent=(a.reasons||[]).join(' · ')||'';
-    an=a.status==='answer'?FAIL_MSG:(a.explanation||'');}
+  else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent='';
+    an=a.status==='answer'&&!a.unavailable?FAIL_MSG:(a.explanation||'');}
   if(tpl&&k!=='stop')an+=' '+tpl.coverage;
   document.getElementById('pAn').textContent=an.trim();
   const tk=[];
@@ -440,13 +440,13 @@ document.querySelectorAll('.reveal').forEach(n=>ob.observe(n));
 const form=document.getElementById('askform'),inp=document.getElementById('askin'),msg=document.getElementById('askmsg');
 const EX=D.examples||{};const exampleId=EX.Q12?'Q12':Object.keys(EX)[0];
 let liveOK=false;
-async function submitAsk(q){if(!q||q.length<3)return;
+async function submitAsk(q){if(!q)return;
   if(!liveOK){msg.textContent='Live questions are available when the answer service is connected. Showing a benchmark example.';
     const hit=Object.values(EX).find(e=>e.answer.question.toLowerCase()===q.toLowerCase());renderAll(hit||EX[exampleId]);document.getElementById('live').scrollIntoView();return;}
   typing=false;enterThread(true);followUp(q);return;
   msg.textContent='Thinking…';form.classList.add('busy');
   try{const res=await API.ask({question:q});res.answer.question=q;renderAll(res);msg.textContent='';document.getElementById('live').scrollIntoView();}
-  catch(e){msg.textContent='The answer service returned an error: '+e.message;}
+  catch(e){msg.textContent=(e&&e.status>=400&&e.status<500&&e.message)?e.message:'The answer service is not reachable right now. Please try again in a minute.';}
   finally{form.classList.remove('busy');}}
 form.addEventListener('submit',e=>{e.preventDefault();typing=false;submitAsk(inp.value.trim());});
 let typing=!RMv;
@@ -567,7 +567,7 @@ let TURNS = [];
 const ask = async (question, thread_id) => {
   const r = await fetch(API.url('/api/ask'), {method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
     body: JSON.stringify({question, thread_id: thread_id || null})});
-  if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); }
+  if (!r.ok) { let m = 'HTTP ' + r.status; try { const d = (await r.json()).detail; if (typeof d === 'string') m = d; } catch (e) {} throw Object.assign(new Error(m), {status: r.status}); }
   return r.json();
 };
 function enterThread(push) {
@@ -591,11 +591,16 @@ const fmtFact = (k, f, raw) => {
   f = f || {}; const n = Number.isFinite(f.evidence_n) ? f.evidence_n : null;
   return `<div class="tf"><span>${esc(k)}</span><b>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n == null ? '' : `<em>${n} source row${n === 1 ? '' : 's'}</em>`}</div>`;
 };
+/* a failed request: our own 4xx messages are plain words; anything else (5xx, network) gets one fixed sentence */
+const SERVICE_MSG = 'The answer service is not reachable right now. Please try again in a minute.';
+const serviceMsg = err => (err && err.status >= 400 && err.status < 500 && err.message) ? err.message : SERVICE_MSG;
 const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
 /* turn kinds: failed (no facts with an error), no match (an answer with no facts, no error and an explanation),
    topic_scope clarify (no data field for the topic), regular answer / clarify / abstain */
 function turnKind(a) {
   const n = Object.keys(a.facts || {}).length;
+  if (a.unavailable) return 'unavailable';             // a service outage: plain words, never a check failure
+  if (a.chat) return 'chat';                          // greeting, thanks, help or off-topic: a plain reply with example buttons
   if (a.status === 'answer' && !n && !a.error && a.explanation) return 'nomatch';
   if (a.status === 'answer' && (!n || a.error)) return 'failed';
   if (a.status === 'clarify' && (a.reasons || []).includes('topic_scope')) return 'topic';
@@ -604,23 +609,29 @@ function turnKind(a) {
 const showsDash = a => turnKind(a) === 'answer' && !isList(a);
 function turnHtml(res) {
   const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {}), k = turnKind(a);
-  const label = {failed: 'Could not answer reliably', nomatch: 'No matching activities found', topic: 'No data field for this topic'}[k]
+  const label = {failed: 'Could not answer reliably', nomatch: 'No matching activities found', topic: 'No data field for this topic',
+                 unavailable: {database: 'Database not reachable', internal: 'Something went wrong'}[a.unavailable] || 'Service not reachable'}[k]
     || STATUS_TXT[a.status] || esc(a.status);
   const cls = k === 'failed' ? 'stop' : k === 'answer' ? 'ok' : 'warn';
   const opts = (t.options || []).filter(o => typeof o === 'string' && o.trim());
-  let expl = k === 'failed' ? FAIL_MSG : (a.explanation || '');
-  if (opts.length) expl = expl.replace(/[;.]?\s*candidates:.*$/s, '.');     // the options are shown as buttons
-  let body = `<span class="tstat ${cls}">${label}</span>`;
+  const expl = k === 'failed' ? FAIL_MSG : (a.explanation || '');
+  let body = k === 'chat' ? '' : `<span class="tstat ${cls}">${label}</span>`;
   if (k === 'answer') {
+    if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
     const shown = facts.slice(0, isList(a) ? 10 : 6);
     body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a))).join('')}</div>`;
     const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);
     if (total > shown.length) body += `<p class="tmore">Showing ${shown.length} of ${total.toLocaleString('en-US')}; ask to narrow down.</p>`;
   }
   if (k !== 'answer' && expl) body += `<p class="texpl">${esc(expl)}</p>`;
-  if ((a.reasons || []).length) body += `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>`;
   if (opts.length) body += `<div class="opts">${opts.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  /* reason codes and the engine's own wording are for people checking the system, not part of the conversation */
+  const detail = typeof a.detail === 'string' && a.detail.trim() && !expl.trim().startsWith(a.detail.trim()) ? a.detail.trim() : '';   // only when it adds something
+  if ((a.reasons || []).length || detail) body += `<details class="tdetail"><summary>Details</summary>${
+    detail ? `<p>${esc(detail)}</p>` : ''}${(a.reasons || []).length ? `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>` : ''}</details>`;
   if (showsDash(a)) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  const sugs = (t.suggestions || []).filter(o => typeof o === 'string' && o.trim());
+  if (k === 'answer' && sugs.length) body += `<div class="sugs"><span>Try next</span>${sugs.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   /* at most one "Understood as" line: the plan in plain words; for a follow-up without one, the rewritten question */
   const ua = a.status === 'answer' && typeof a.understood_as === 'string' && a.understood_as.trim()
     ? `<div class="ua uaplan">Understood as: ${esc(a.understood_as)}</div>`
@@ -648,7 +659,7 @@ function addTurn(res) {
   n.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
 }
 async function followUp(q) {
-  q = (q || '').trim(); if (q.length < 3) return;
+  q = (q || '').trim(); if (!q) return;
   const fin = document.getElementById('followin'), ff = document.getElementById('followform');
   const pend = document.createElement('div'); pend.className = 'turn pending';
   pend.innerHTML = `<div class="qbubble">${esc(q)}</div><div class="loadpill"><i></i><i></i><i></i> Planning · querying the graph · checking evidence</div>`;
@@ -663,7 +674,7 @@ async function followUp(q) {
     if (tid && NAV.thread !== tid) { NAV.thread = tid; history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid); }
     addTurn(res);
   } catch (err) {
-    pend.querySelector('.loadpill').outerHTML = `<p class="texpl">The answer service returned an error: ${esc(err.message)}</p>`;
+    pend.querySelector('.loadpill').outerHTML = `<p class="texpl">${esc(serviceMsg(err))}</p>`;
   } finally { ff.classList.remove('busy'); fin.focus({preventScroll: true}); }
 }
 async function loadThread(tid) {

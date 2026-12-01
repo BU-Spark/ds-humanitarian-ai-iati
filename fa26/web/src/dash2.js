@@ -14,7 +14,7 @@ const API={
   url(p){return (this.base||'').replace(/\/$/,'')+p;},
   async ask({question,model='default',route='auto'}){
     const r=await fetch(this.url('/api/ask'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,model,route})});
-    if(!r.ok){let m='HTTP '+r.status;try{m=(await r.json()).detail||m;}catch(e){}throw new Error(m);}return r.json();},
+    if(!r.ok){let m='HTTP '+r.status;try{const d=(await r.json()).detail;if(typeof d==='string')m=d;}catch(e){}throw Object.assign(new Error(m),{status:r.status});}return r.json();},
   async meta(){const r=await fetch(this.url('/api/meta'));if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
 };
 window.IATI_API=API;
@@ -66,11 +66,11 @@ function empty(svg,msg){clear(svg);const t=mk('text',{x:'50%',y:'50%','text-anch
 
 R.answer=()=>{const a=CUR.answer,v=CUR.views,box=document.getElementById('ansbody');
   const failed=a.status==='answer'&&(a.error||!(v.facts||[]).length);
-  const st=failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
+  const st=a.unavailable?[({database:'database not reachable',internal:'something went wrong'})[a.unavailable]||'service not reachable','warn']:failed?['could not answer reliably','stop']:{answer:['answered · checks passed','ok'],clarify:['needs clarification','warn'],abstain:['cannot answer from this data','stop']}[a.status]||[a.status,'ok'];
   let html=`<span class="dstatus ${st[1]}">${st[0]}</span>`;
   const facts=v.facts||[];
-  if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p><div class="reasons">${(a.reasons||[]).map(r=>`<code>${X(r)}</code>`).join('')}</div>`;}
-  else if(failed){html+=`<p class="expl">${X(FAIL_MSG)}</p>`;}
+  if(a.status!=='answer'){html+=`<p class="expl">${X(a.explanation||'')}</p>${(a.reasons||[]).length?`<details class="ddetail"><summary>Details</summary><div class="reasons">${a.reasons.map(r=>`<code>${X(r)}</code>`).join('')}</div></details>`:''}`;}
+  else if(failed){html+=`<p class="expl">${X(a.unavailable?(a.explanation||''):FAIL_MSG)}</p>`;}
   else if(facts.length===1){const f=facts[0];const n=Number(f.value);
     html+=`<div class="mega">${isMoney()?`<small>${X(v.currency||'')}</small>`:''}<span data-${isMoney()?'money':'count'}="${isNaN(n)?0:n}">${isNaN(n)?X(f.value):'0'}</span></div>`;
 }
@@ -219,8 +219,8 @@ R.poster=()=>{const a=CUR.answer,v=CUR.views,k=posterKind(a,v),p=PALS[k],bg=docu
     num.append(mo,nf(d,{maximumFractionDigits:0}),document.createTextNode(' '),nf(y,{useGrouping:false}));unitEl.textContent=f.key;an=cited;}
   else if(k==='zero'){num.appendChild(nf(0,{maximumFractionDigits:0}));unitEl.textContent=f.key+' · no matching rows';
     an=`No rows in the data match this question.${tables?' Searched '+tables+'.':''}`;}
-  else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent=(a.reasons||[]).join(' · ')||'';
-    an=a.status==='answer'?FAIL_MSG:(a.explanation||'');}
+  else{num.textContent=a.status==='clarify'?'?':a.status==='abstain'?'∅':'!';unitEl.textContent='';
+    an=a.status==='answer'&&!a.unavailable?FAIL_MSG:(a.explanation||'');}
   if(tpl&&k!=='stop')an+=' '+tpl.coverage;
   document.getElementById('pAn').textContent=an.trim();
   const tk=[];
@@ -253,12 +253,12 @@ document.querySelectorAll('.reveal').forEach(n=>ob.observe(n));
 const form=document.getElementById('askform'),inp=document.getElementById('askin'),msg=document.getElementById('askmsg');
 const EX=D.examples||{};const exampleId=EX.Q12?'Q12':Object.keys(EX)[0];
 let liveOK=false;
-async function submitAsk(q){if(!q||q.length<3)return;
+async function submitAsk(q){if(!q)return;
   if(!liveOK){msg.textContent='Live questions are available when the answer service is connected. Showing a benchmark example.';
     const hit=Object.values(EX).find(e=>e.answer.question.toLowerCase()===q.toLowerCase());renderAll(hit||EX[exampleId]);document.getElementById('live').scrollIntoView();return;}
   msg.textContent='Thinking…';form.classList.add('busy');
   try{const res=await API.ask({question:q});res.answer.question=q;renderAll(res);msg.textContent='';document.getElementById('live').scrollIntoView();}
-  catch(e){msg.textContent='The answer service returned an error: '+e.message;}
+  catch(e){msg.textContent=(e&&e.status>=400&&e.status<500&&e.message)?e.message:'The answer service is not reachable right now. Please try again in a minute.';}
   finally{form.classList.remove('busy');}}
 form.addEventListener('submit',e=>{e.preventDefault();typing=false;submitAsk(inp.value.trim());});
 let typing=!RMv;

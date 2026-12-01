@@ -63,7 +63,7 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(cl["options"], ["List activities that mention nutrition in Somalia",
                                          "Count activities in Somalia classified under Basic nutrition"])
         self.assertFalse(any("without" in o.lower() or "all activities" in o.lower() for o in cl["options"]))
-        self.assertTrue(cl["explanation"].endswith("candidates: " + ", ".join(cl["options"])))
+        self.assertNotIn("candidates:", cl["explanation"])          # options are structured, never in the text
 
     def test_topic_scope_not_in_planner_prompt_but_in_output_vocabulary(self):
         from ask import build_system, REASON_CODES, OUTPUT_REASON_CODES
@@ -122,7 +122,7 @@ class EngineQFrameTests(unittest.TestCase):
         eng, calls = self.make([plan("rt_activities", {"country": "Yemen"})])
         out = eng.ask("Which Oxfam projects target Yemen?")
         self.assertEqual((out["status"], out["reasons"], calls), ("clarify", ["organisation_scope"], []))
-        self.assertIn("candidates: Oxfam GB, Oxfam America", out["explanation"])
+        self.assertEqual(out["options"], ["Oxfam GB", "Oxfam America"])
         self.assertTrue(any("ambiguous organisation" in c for c in out["checks"]))
 
     def test_free_cypher_contains_count_blocked(self):
@@ -407,7 +407,8 @@ class EngineReviewV3Tests(EngineQFrameTests):
     def test_3_thanks_after_topic_question_not_gated(self):
         eng, calls = self.make([plan(None, {}, status="abstain", reasons=["coverage_unavailable"])])
         out = eng.ask("thanks", frame_text="thanks", prior_texts=["How many cash voucher projects target Haiti?"])
-        self.assertEqual((out["model_calls"], out["frame"]["topic"]), (1, None))
+        # step 4: a thanks turn is a fixed reply before the frame (no planner call, never the topic gate)
+        self.assertEqual((out["model_calls"], out["chat"], out["reasons"]), (0, "thanks", []))
 
 
 

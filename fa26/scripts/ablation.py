@@ -88,7 +88,7 @@ def main():
 
     for model in models:
         for cfg in configs:
-            eng = Engine(model=model, **CONFIGS[cfg])          # one engine per (model, config): a cache lives across repeats
+            eng = Engine(model=model, eager_db=True, **CONFIGS[cfg])          # one engine per (model, config): a cache lives across repeats
             for rep in range(1, a.repeats + 1):
                 for b in bundles:
                     split = b["template"]["split"]
