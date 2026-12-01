@@ -17,3 +17,5 @@ fa26/data/snapshots/
 # Live updates (state, logs, archived raw versions)
 **/data/live_updates/
 **/data/raw_archive/
+# Generated knowledge base
+fa26/data/kb/
