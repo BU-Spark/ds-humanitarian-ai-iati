@@ -1,0 +1,1045 @@
+"""Question frame (Q1), pre-planner topic gate (Q3) and post-plan coverage check (Q4).
+
+Design: scratchpad/design/2026-12-01_question_frame.md (v2 after review). Deterministic, no model call, no database.
+
+Q1  frame(text, prior_texts) -> {intent, structured_spans, residual_terms, topic, names, defer, money_word, inherited}
+    intent: 'aggregate' | 'list' | 'lookup' from one regex table (English, French, Spanish).
+    structured_spans: longest match over a lexicon BUILT FROM THE SNAPSHOT (countries, sectors, SDGs, organisations
+    from nodes_organisations.csv, publishers and aliases) plus the IATI code tables (activity status, transaction
+    type, participation role), years, dates, currencies and the schema attributes.
+    residual_terms: what is left after spans, stopwords, intent words, abstain-family cues and the generic nouns.
+    names: capitalised (not sentence-initial) residual words that are a word of a lexicon name (e.g. "America" of
+    "Oxfam America"): partial names, left to the planner. Every other residual word is a topic word, whatever its case.
+    defer: cue phrases of the planner's own abstain families (DEFER_FAMILIES, keyed by its *_unavailable codes).
+    Follow-ups: an elliptical turn (no intent of its own) inherits the intent and the topic of the user's earlier turns.
+Q3  gate(frame) -> topic_scope clarify for aggregate + topic (unless an abstain family is cued), else None.
+Q4  check_plan(frame, tool, args, cypher) -> {"action": None|"retry"|"clarify"|"topic_clarify", ...}; binding is
+    structural: template/retrieval tools by their arguments, free Cypher by its filter literals (comments, RETURN
+    tail and aliases removed).
+
+All word lists live in this file (STOPWORDS, GENERIC, DEFER_FAMILIES, the intent table and the code tables).
+"""
+from __future__ import annotations
+
+import csv
+import difflib
+import re
+import unicodedata
+
+from config import HOTSPOTS, PUBLISHERS, SNAPSHOT_DIR
+from iati_codelists import SECTOR_VOCAB, TRANSACTION_TYPE
+from tools import spans as g1spans
+from tools import world_countries
+
+GATE_REASON = "topic_scope"
+PUBLISHER_NAMES = {"wfp": "WFP", "oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America"}
+
+
+def norm(text: str) -> str:
+    """Lower case, accents stripped, hyphens/underscores/apostrophes as spaces, whitespace collapsed."""
+    t = unicodedata.normalize("NFKD", text or "")
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower()
+    t = re.sub(r"[’'`_\-]", " ", t)
+    return re.sub(r"\s+", " ", t)
+
+
+# ------------------------------------------------------------------------------------------- intent --
+# strong aggregate cues first; list cues next; money nouns make an aggregate only when no list cue is present.
+_AGG_STRONG = re.compile(r"\b(how many|number of|count|counts|counting|total|totals|totale?s?|sum|sums|somme|suma|"
+                         r"how much|average|mean|median|share|percentage|percent|proportion|ratio|fraction|"
+                         r"most|least|fewest|best|worst|meilleure?s?|mejor(?:es)?|peor(?:es)?|top|rank|ranks|ranked|ranking|largest|biggest|highest|lowest|smallest|"
+                         r"combien|nombre d[e ]|nombre des|montant|le plus|la plus|les plus|le moins|la moins|"
+                         r"moyenne|pourcentage|quelle part|la part|"
+                         r"cuantos|cuantas|cuanto|cuanta|numero de|monto|importe|mas|menos|promedio|porcentaje|proporcion)\b")
+_AGG_MONEY = re.compile(r"\b(budgets?|spend|spends|spent|spending|value of|amounts?|net|funding|depense[sz]?|presupuestos?|"
+                        r"gasto|gastos|gastaron?)\b")
+_LIST = re.compile(r"^[\W_]*(which|list|show|name|give me|enumerate|what (projects|activities|programmes|organisations|organizations)|"
+                   r"quel|quels|quelle|quelles|liste[rz]?|montre[rz]?|cual|cuales|que proyectos|que actividades|lista[r]?|muestra[r]?)\b"
+                   r"|\b(list|show me|which)\b")
+_AT_LEAST = re.compile(r"\b(at least|at most|au moins|al menos)\b")
+
+
+def intent_of(text: str) -> str:
+    t = _AT_LEAST.sub(" ", norm(text))
+    if _AGG_STRONG.search(t):
+        return "aggregate"
+    if _LIST.search(t):
+        return "list"
+    if _AGG_MONEY.search(t):
+        return "aggregate"
+    return "lookup"
+
+
+def money_word(text: str) -> bool:
+    t = _AT_LEAST.sub(" ", norm(text))
+    return bool(_AGG_STRONG.search(t) or _AGG_MONEY.search(t))
+
+
+# ------------------------------------------------------------------------------------- word lists --
+STOPWORDS = set("""
+a an the of in on at to for from by with without and or but not no nor is are was were be been being am do does did done
+have has had having this that these those there here it its they them their we our us you your i me my he she his her
+which what who whom whose when where why how each every all any some both either per across among between into over under
+than then so as if also only just very more many much few one two three four five least most currently current
+before after since until during out
+le la les l un une des de du d et ou en au aux dans sur pour par avec sans que qui quoi est sont a ont ce cette ces il ils
+elle elles leur leurs se sa son ses y qu quel quelle quels quelles ou comment pourquoi quand t existe existent fait font
+ete etait sera combien ceux celles
+el los las unos unas del al con sin para por es son ha han hay este esta estos estas su sus lo le les cual cuales que
+donde como cuando tiene tienen existe existen fue fueron sera puede pueden hubo tuvo tuvieron tenia tenian
+eu avait avaient
+""".split())
+# domain nouns and verbs that never narrow the question (the snapshot is a set of hunger-related activities)
+GENERIC = set("""
+project projects programme programmes program programs activity activities organisation organisations organization
+organizations org orgs publisher publishers data dataset snapshot record records recorded report reports reported
+reporting entry entries row rows item items total number count amount amounts sum value values money funding funds fund
+funded aid hunger target targets targeted targeting retained distinct reference references key keys node nodes country
+countries calendar date dates period periods year years month months linked link links listed list include included
+includes occur occurs mark marked use uses used using level classification classified fall falls fell belong belongs
+belonging
+give gave given provide provided provides contribute contributed came come receive received support supported run runs
+running work works working denominated dated signed latest earliest among inclusive exclusive through
+show name tell about concern concerns concerning regarding mention mentions mentioning involve involves involving related
+projet projets activite activites organisation donnees financement aide pays annee annees
+proyecto proyectos actividad actividades organizacion organizaciones datos financiacion financiamiento ayuda pais paises
+""".split())
+# the planner's own abstain families (its *_unavailable / legacy codes): cue phrases -> the gate passes the question on
+DEFER_FAMILIES = {
+    "outcomes_unavailable": ["outcome", "outcomes", "impact", "impacts", "result", "results", "effect", "effects",
+                             "effectiveness", "people", "persons", "beneficiaries", "lives",
+                             "lifted", "reduced", "saved", "improved", "achieved", "reached", "helped", "mortality",
+                             "beneficiaires", "personnes", "resultats", "beneficiarios", "personas", "resultados", "impacto",
+                             # effectiveness / performance wording
+                             "effective", "impactful", "success", "successful", "worked", "works best", "work best",
+                             "results achieved", "performance", "best performing", "efficient", "efficiency",
+                             "value for money", "lives saved", "people reached",
+                             "efficace", "efficaces", "efficacite", "reussi", "reussie", "reussis", "reussies", "succes",
+                             "eficaz", "eficaces", "eficacia", "exito", "exitoso", "exitosa", "exitosos", "exitosas",
+                             "rendimiento"],
+    "misuse_unavailable": ["corruption", "fraud", "fraude", "misuse", "misused", "stolen", "theft", "diverted", "diversion",
+                           "embezzled", "embezzlement", "wasted", "lost", "detourne", "detournes", "corrupcion", "desviado",
+                           "robado"],
+    "balances_unavailable": ["balance", "balances", "bank", "bank account", "reserves", "cash on hand", "solde", "soldes",
+                             "banque", "saldo", "saldos", "banco"],
+    "identity_unavailable": ["real name", "real names", "identity", "identities", "who is behind", "who are behind"],
+    "personal_details_unavailable": ["staff", "employee", "employees", "salary", "salaries", "wage", "wages", "email",
+                                     "phone number", "home address", "personal", "personnel", "salaire", "salaires", "employes",
+                                     "salario", "salarios", "empleados", "sueldo", "sueldos"],
+    "forecast_unavailable": ["will", "next year", "future", "forecast", "predict", "predicted", "projected", "expected",
+                             "prevision", "previsions", "annee prochaine", "prochaine", "pronostico", "proximo ano"],
+    "exchange_rates_unavailable": ["exchange rate", "exchange rates", "convert", "converted", "conversion",
+                                   "taux de change", "tipo de cambio"],
+    "NEEDS_DATA_MISSING": ["need", "needs", "needed", "needy", "severity", "besoin", "besoins", "necesita", "necesidad",
+                           "necesidades"],
+    "HISTORY_UNAVAILABLE": ["history", "historical", "corrections", "corrected", "previous version", "earlier version"],
+}
+# organisation-name segments that are ordinary words, never names (nodes_organisations.csv segments)
+ORG_GENERIC = {"procurement", "cofinancing", "multilateral", "food security", "care"}
+# single-word cues that are verbs or forecasts: they defer even next to a topic word ("reduced child mortality")
+VERB_CUES = {"effective", "impactful", "successful", "efficient", "worked", "efficace", "efficaces", "reussi", "reussie",
+             "reussis", "reussies", "eficaz", "eficaces", "exitoso", "exitosa", "exitosos", "exitosas",   # evaluative
+             "lifted", "reduced", "saved", "improved", "achieved", "reached", "helped", "stolen", "diverted", "embezzled",
+             "wasted", "lost", "misused", "will", "predict", "predicted", "projected", "expected", "need", "needs",
+             "needed", "convert", "converted", "corrected", "detourne", "detournes", "desviado", "robado", "necesita"}
+# words that carry no content in a follow-up turn ("thanks", "ok", "overall")
+CONTENTLESS = set("""thanks thank you please ok okay great cool nice perfect fine sure yes yeah yep good overall altogether
+merci parfait super bien accord gracias vale genial perfecto bueno""".split())
+_MONTHS = set("january february march april may june july august september october november december".split())
+
+# ----------------------------------------------------------------------------------- code tables --
+def _fr_forms(stems):   # French past participles: -e, -ee, -es, -ees (accents already stripped by norm)
+    return [st + suf for st in stems for suf in ("", "e", "s", "es")]
+
+
+def _es_forms(stems):   # Spanish participles: -o, -a, -os, -as
+    return [st + suf for st in stems for suf in ("o", "a", "os", "as")]
+
+
+STATUS_WORDS = {  # IATI ActivityStatus codelist (schema: '2' implementation, '3' finalisation = completed)
+    "1": ["pipeline", "identification"],
+    "2": ["implementation", "ongoing", "on going", "in progress", "en cours", "en curso", "en ejecucion"],
+    "3": ["completed", "complete", "finalisation", "finalization", "finalised", "finalized"]
+         + _fr_forms(["termine", "acheve", "finalise"]) + _es_forms(["completad", "terminad", "finalizad"]),
+    "4": ["closed"] + _fr_forms(["cloture", "ferme"]) + _es_forms(["cerrad"]),
+    "5": ["cancelled", "canceled"] + _fr_forms(["annule"]) + _es_forms(["cancelad", "anulad"]),
+    "6": ["suspended"] + _fr_forms(["suspendu"]) + _es_forms(["suspendid"]),
+}
+_TX_EXTRA = {"1": ["incoming fund", "incoming funding"], "2": ["commitment", "commitments", "engagement", "engagements",
+                                                                  "compromiso", "compromisos"],
+             "3": ["disbursements", "decaissement", "decaissements", "desembolso", "desembolsos"],
+             "4": ["expenditures", "depenses", "gasto", "gastos"]}
+ROLE_WORDS = {"1": ["funding organisation", "funding organization", "funding partner", "funding agency", "funder", "funders"],
+              "2": ["accountable organisation", "accountable organization"],
+              "3": ["extending organisation", "extending organization"],
+              "4": ["implementing organisation", "implementing organization", "implementing partner", "implementing agency",
+                    "implementer", "implementers"]}
+WFP_EXTRA = ["programme alimentaire mondial", "programa mundial de alimentos"]
+WFP_ACRONYMS = ["PAM", "PMA"]
+# schema attributes (SCHEMA_SHORT in src/ask.py): phrase list -> regex over the plan's structure (args or Cypher)
+# classification schemes and codelists (sector / SDG vocabularies): qualifiers of a structured value, never a topic.
+# Built from the vocabularies in nodes_sectors.csv and iati_codelists.SECTOR_VOCAB, plus the common scheme names.
+SCHEME_COMMON = ["dac", "oecd dac", "oecd", "crs", "crs purpose code", "iati", "iati sector vocabulary", "un cluster",
+                 "global cluster", "cluster", "purpose code", "sector code", "sector vocabulary", "vocabulary", "codelist",
+                 "code list", "classification", "sdg target", "sdg goal", "sdg indicator", "cad", "ocde", "codigo",
+                 "vocabulaire", "vocabulario", "groupe sectoriel", "grupo sectorial", "code", "clasificacion"]
+_SCHEME_DIGITS = re.compile(r"(?<![\d.])(\d{3}|\d{5,6}|\d{1,2}\.\d{1,2})(?![\d.])")   # DAC 3/5-digit, SDG target n.n
+
+ATTRIBUTES = [
+    (["actual start date", "actual start"], r"actual_start|start_actual"),
+    (["actual end date", "actual end"], r"actual_end|end_actual"),
+    (["planned start date", "planned start"], r"planned_start|start_planned"),
+    (["planned end date", "planned end"], r"planned_end|end_planned"),
+    (["start date", "started", "start", "starting"], r"start"),
+    (["end date", "ended", "ending"], r"end"),
+    (["default currency"], r"default_currency"),
+    (["humanitarian", "humanitaire", "humanitario"], r"humanitarian"),
+    (["named location", "location node", "location", "lieu", "ubicacion"], r"location"),
+    (["sector classification", "activity level sector", "sector", "secteur", "sector key"], r"sector"),
+    (["sustainable development goal", "sdg key", "sdg link", "sdg"], r"sdg"),
+    (["budget row", "budget", "presupuesto"], r"budget"),
+    (["transaction", "transaccion"], r"transaction"),
+    (["hotspot country", "hotspot"], r"hotspot"),
+    (["match basis"], r"match_basis|match basis|match_type"),
+    (["participation role", "role"], r"role"),
+    (["participant", "participants", "participate", "participates", "participating", "participation"], r"role|particip"),
+    (["project status", "activity status", "pipeline status", "status", "statut", "estado"], r"status"),
+    (["last updated", "update", "updated"], r"update"),
+    (["negative"], r"negative|adjust|<\s*0"),
+    (["positive"], r"positive|amount|>\s*0"),
+    (["zero value"], r"zero|=\s*0(\.0+)?\b"),
+    (["net"], r"\bnet\b"),
+    (["adjustments", "adjustment"], r"adjust"),
+    (["original"], r"budget|original|type_code=1"),
+    (["revised"], r"budget|revis|type_code=2"),
+    (["indicative"], r"budget|indicative|status_code=1"),
+    (["committed"], r"budget|commit|type_code=2|transaction_type=2|status_code=2"),
+]
+_FR_ES_COUNTRY = {"SO": ["somalie"], "SD": ["soudan"], "SS": ["soudan du sud", "sudan del sur"], "YE": ["yemen"],
+                  "HT": ["haiti"], "LB": ["liban", "libano"], "NG": ["nigeria"], "MM": ["birmanie", "birmania"],
+                  "PS": ["palestina"], "AF": ["afganistan"], "CD": ["rd congo", "republique democratique du congo"],
+                  "MG": ["madagascar"], "ML": ["mali"]}
+CURRENCY_NAMES = {"USD": ["us dollars", "us dollar", "dollars", "dollar", "dolares"], "GBP": ["pounds sterling", "sterling",
+                  "pounds", "pound", "livres sterling"], "EUR": ["euros", "euro"]}
+_ISO_CURRENCIES = {"USD", "GBP", "EUR", "CHF", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK"}
+_PUB_REFS = {"oxfamgb": ["gb-chc-202918"], "oxfamus": ["us-ein-237069110", "us-ein-23-7069110"], "wfp": ["xm-dac-41140"]}
+
+
+def _plurals(words):
+    out = []
+    for w in words:
+        out.append(w)
+        if not w.endswith("s") and not re.search(r"\d$", w):
+            out.append(w + "s")
+    return out
+
+
+def _read_csv(name):
+    csv.field_size_limit(10_000_000)
+    try:
+        with (SNAPSHOT_DIR / name).open(encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+    except OSError:
+        return []
+
+
+def _org_aliases(name: str):
+    """(lower-case phrases, case-sensitive acronyms) for one organisation name: the full name without parentheses,
+    each ' - ' / ' / ' segment, the parenthesised short name, a leading or trailing acronym."""
+    phrases, acr = set(), set()
+    base = re.sub(r"\s*\([^)]*\)", "", name).strip()
+    for part in [base] + re.split(r"\s+[-/]\s+", base):
+        part = part.strip()
+        if part:
+            phrases.add(part)
+    for inner in re.findall(r"\(([^)]{2,20})\)", name):
+        phrases.add(inner)
+    toks = base.split()
+    if len(toks) > 1 and not base.isupper():
+        for t in (toks[0], toks[-1]):
+            if t.isupper() and 2 <= len(t) <= 6 and t.isalpha():
+                acr.add(t)
+    out_p = set()
+    for p in phrases:
+        if p.isupper() and len(p) <= 6 and p.isalpha():
+            acr.add(p)
+        elif len(norm(p)) >= 4 and norm(p) not in GENERIC and norm(p) not in STOPWORDS and norm(p) not in ORG_GENERIC:
+            out_p.add(norm(p))
+    return out_p, acr
+
+
+def scheme_phrases():
+    present = {r["vocabulary"] for r in _read_csv("nodes_sectors.csv")}
+    names = [SECTOR_VOCAB[v] for v in sorted(set(SECTOR_VOCAB) | present) if v in SECTOR_VOCAB]
+    out = [norm(n) for n in names] + [norm(n) for n in SCHEME_COMMON]
+    out += [f"vocabulary {v}" for v in sorted(set(SECTOR_VOCAB) | present)]
+    return sorted(set(out), key=len, reverse=True)
+
+
+def build_lexicon():
+    """(phrases [(phrase, kind, value)], acronyms {TOKEN: (kind, value)}) built from the snapshot and the code tables.
+    Earlier entries win a phrase: publishers, then countries, then organisations."""
+    lex, acr = [], {}
+    pub_alias = {s: k for k, v in g1spans.PUBLISHER_SPANS.items() for s in v}
+    for k, v in PUBLISHERS.items():
+        pub_alias[norm(v["label"])] = k
+        pub_alias[k] = k
+    for p in WFP_EXTRA:
+        pub_alias[p] = "wfp"
+    for phrase, slug in pub_alias.items():
+        lex.append((norm(phrase), "publisher", slug))
+    for a in WFP_ACRONYMS:
+        acr[a] = ("publisher", "wfp")
+    lex.append(("oxfam", "publisher_ambiguous", "oxfam"))
+    countries = {r["code"]: r["name"] for r in _read_csv("nodes_countries.csv")} or {c: v["name"] for c, v in HOTSPOTS.items()}
+    names = {c: set(v) for c, v in g1spans.COUNTRY_SPANS.items()}
+    for c, n in countries.items():
+        names.setdefault(c, set()).add(n.lower())
+    for c, extra in _FR_ES_COUNTRY.items():
+        names.setdefault(c, set()).update(extra)
+    for c, ns in names.items():
+        for n in ns:
+            lex.append((norm(n), "country", c))
+    lex.append(("congo", "country_ambiguous", "congo"))
+    for r in _read_csv("nodes_organisations.csv"):
+        if not (r.get("name") or "").strip():
+            continue
+        ps, acs = _org_aliases(r["name"].strip())
+        for p in ps:
+            lex.append((p, "organisation", r["ref"]))
+        for a in acs:
+            acr.setdefault(a, ("organisation", r["ref"]))
+    for a, (k, v) in list(acr.items()):   # an organisation acronym of 4+ letters also counts in lower case ("unicef")
+        if k == "organisation" and len(a) >= 4 and a.lower() not in ORG_GENERIC | GENERIC | STOPWORDS:
+            lex.append((a.lower(), k, v))
+    hot = set(countries)
+    for iso2, iso3, wnames in world_countries.rows():   # countries outside the snapshot: never a topic
+        if iso2 in hot:
+            continue
+        for n in wnames:
+            lex.append((norm(n), "country_outside", iso2))
+        if iso3 not in world_countries.CODE_WORDS:
+            acr.setdefault(iso3, ("country_outside", iso2))
+        if iso2 not in world_countries.CODE_WORDS:
+            acr.setdefault(iso2, ("country_outside", iso2))
+    for r in _read_csv("nodes_sectors.csv"):
+        key, code, name = r["sector_key"], r["code"], (r.get("name") or "").strip()
+        if name:
+            lex.append((norm(name), "sector", key))
+        lex.append((key, "sector", key))
+        if r["vocabulary"] in ("1", "2"):
+            lex.append((code, "sector", key))
+    for r in _read_csv("nodes_sdgs.csv"):
+        for p in (r["name"], f"sdg {r['code']}", f"sdg{r['code']}", f"goal {r['code']}", r["sdg_key"]):
+            lex.append((norm(p), "sdg", r["sdg_key"]))
+    for code, words in STATUS_WORDS.items():
+        for w in words:
+            lex.append((w, "status", code))
+    for code, name in TRANSACTION_TYPE.items():
+        for w in _plurals([name.lower()]) + _TX_EXTRA.get(code, []):
+            lex.append((norm(w), "transaction_type", code))
+    for code, words in ROLE_WORDS.items():
+        for w in _plurals(words):
+            lex.append((w, "role", code))
+    for i, (words, _bind) in enumerate(ATTRIBUTES):
+        for w in _plurals(words):
+            lex.append((norm(w), "attribute", i))
+    for cur, words in CURRENCY_NAMES.items():
+        for w in words:
+            lex.append((w, "currency", cur))
+    for w in _plurals(scheme_phrases()):
+        lex.append((w, "scheme", w))
+    uniq = {}
+    for p, kind, val in lex:
+        if p and p not in uniq:
+            uniq[p] = (p, kind, val)
+    return sorted(uniq.values(), key=lambda x: -len(x[0])), acr
+
+
+LEXICON, ACRONYMS = build_lexicon()
+_LEX_PATTERNS = [(re.compile(rf"(?<![a-z0-9:.]){re.escape(p)}(?![a-z0-9:])"), p, k, v) for p, k, v in LEXICON]
+# words of lexicon names (organisations, publishers, countries): a capitalised one on its own is a partial name
+NAME_WORDS = {w for p, k, v in LEXICON if k in ("organisation", "publisher", "publisher_ambiguous", "country")
+              for w in p.split() if len(w) >= 3 and w not in STOPWORDS and w not in GENERIC}
+ORG_NAMES = {}
+for _r in _read_csv("nodes_organisations.csv"):
+    ORG_NAMES.setdefault(_r["ref"], set()).update({norm(_r["name"]), _r["ref"].lower()})
+for _p, _k, _v in LEXICON:
+    if _k == "organisation":
+        ORG_NAMES.setdefault(_v, set()).add(_p)
+for _a, (_k, _v) in ACRONYMS.items():
+    if _k == "organisation":
+        ORG_NAMES.setdefault(_v, set()).add(_a.lower())
+COUNTRY_NAMES = {}
+for _p, _k, _v in LEXICON:
+    if _k in ("country", "country_outside"):
+        COUNTRY_NAMES.setdefault(_v, set()).add(_p)
+_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+
+def _mask(s, start, end):
+    return s[:start] + "#" * (end - start) + s[end:]   # '#' keeps a span boundary visible to the defer-cue rule
+
+
+def _sentence_initial(text, start):
+    before = re.split(r"[.?!;]\s", text[:start])[-1]
+    return not re.sub(r"[\W_]", "", before)
+
+
+def extract_spans(text: str):
+    """(structured spans, masked normalised text). Lexicon phrases on norm(text); ISO codes, currency codes and
+    organisation acronyms only as upper-case tokens of the original text (ISO-2 not when sentence-initial)."""
+    low = norm(text)
+    found = []
+    for m in _ISO_DATE.finditer(low):
+        found.append({"text": m.group(0), "kind": "date", "value": m.group(0)})
+        low = _mask(low, m.start(), m.end())
+    for pat, phrase, kind, val in _LEX_PATTERNS:
+        if phrase not in low:
+            continue
+        for m in pat.finditer(low):
+            found.append({"text": phrase, "kind": kind, "value": val})
+            low = _mask(low, m.start(), m.end())
+    # a bare code next to a classification scheme or sector/SDG word is a value ("purpose code 12220", "target 2.1")
+    if any(f["kind"] in ("scheme", "sector", "sdg") or (f["kind"] == "attribute" and ATTRIBUTES[f["value"]][1] in ("sector", "sdg"))
+           for f in found):
+        for m in _SCHEME_DIGITS.finditer(low):
+            if not _YEAR.fullmatch(m.group(1)):
+                found.append({"text": m.group(1), "kind": "code_value", "value": m.group(1)})
+                low = _mask(low, m.start(), m.end())
+    for m in _YEAR.finditer(low):
+        found.append({"text": m.group(1), "kind": "year", "value": int(m.group(1))})
+        low = _mask(low, m.start(), m.end())
+    iso3 = {v: k for k, v in g1spans._ISO3.items()}
+    for m in re.finditer(r"(?<![A-Za-z0-9])([A-Z]{2,6})(?![A-Za-z0-9])", text or ""):
+        tok = m.group(1)
+        if len(tok) == 2 and tok in g1spans.COUNTRY_SPANS:
+            if _sentence_initial(text, m.start()):
+                continue
+            span = {"text": tok, "kind": "country", "value": tok}
+        elif len(tok) == 3 and tok in iso3:
+            span = {"text": tok, "kind": "country", "value": iso3[tok]}
+        elif tok in _ISO_CURRENCIES:
+            span = {"text": tok, "kind": "currency", "value": tok}
+        elif tok in ACRONYMS:
+            k, v = ACRONYMS[tok]
+            if k == "country_outside" and len(tok) == 2 and _sentence_initial(text, m.start()):
+                continue
+            span = {"text": tok, "kind": k, "value": v}
+        else:
+            continue
+        before = len(re.findall(rf"(?<![a-z0-9]){tok.lower()}(?![a-z0-9])", low))
+        low = re.sub(rf"(?<![a-z0-9]){tok.lower()}(?![a-z0-9])", "#" * len(tok), low, count=1)
+        if before:
+            found.append(span)
+    return found, low
+
+
+def _capitalised(text: str) -> set[str]:
+    """Normalised Title Case words that are not sentence-initial (ALL CAPS words are not names here)."""
+    out = set()
+    for sent in re.split(r"(?<=[.?!;:])\s+", (text or "").strip()):
+        toks = re.findall(r"[^\W\d_][\w'’\-]*", sent)
+        for i, t in enumerate(toks):
+            if i > 0 and t[0].isupper() and not t.isupper():   # Title Case only; ALL CAPS words stay topic words
+                out.update(norm(t).split())
+    return out
+
+
+def _frame_one(text: str) -> dict:
+    found, rest = extract_spans(text)
+    defer = []
+    for code, cues in DEFER_FAMILIES.items():          # multi-word cues ("bank account", "works best") always defer;
+        for cue in sorted((c for c in cues if " " in c), key=len, reverse=True):   # matched before intent words go
+            pat = re.compile(rf"(?<![a-z]){re.escape(cue)}(?![a-z])")
+            if pat.search(rest):
+                defer.append((code, cue))
+                rest = pat.sub("#", rest)
+    rest = _AT_LEAST.sub(" ", rest)
+    rest = _AGG_STRONG.sub(" ", rest)
+    rest = _AGG_MONEY.sub(" ", rest)
+    cue_code = {c: code for code, cues in DEFER_FAMILIES.items() for c in cues if " " not in c}
+    caps = _capitalised(text)
+
+    def plain(tok):
+        return not (tok in STOPWORDS or tok in GENERIC or tok in _MONTHS or tok in CONTENTLESS or len(tok) < 3
+                    or tok in ("list", "show", "liste", "lista", "muestra"))
+    toks = re.findall(r"[a-z]+|[^a-z\s]+", rest)       # non-letters (masked spans '#', punctuation) are boundaries
+    content = [t.isalpha() and plain(t) and t not in cue_code for t in toks]
+    residual, names = [], []
+    for i, tok in enumerate(toks):
+        if not (tok.isalpha() and plain(tok)):
+            continue
+        if tok in cue_code:
+            # a nominal cue directly joined to a topic word is part of that topic ("personal hygiene", "results based")
+            joined = (i > 0 and content[i - 1]) or (i + 1 < len(toks) and content[i + 1])
+            if tok in VERB_CUES or not joined:
+                defer.append((cue_code[tok], tok))
+                continue
+        if tok in caps and tok in NAME_WORDS:
+            names.append(tok)
+            continue
+        residual.append(tok)
+    return {"intent": intent_of(text), "money_word": money_word(text), "_spans": found, "residual_terms": residual,
+            "topic": " ".join(residual) or None, "names": names, "defer": defer}
+
+
+def frame(text: str, prior_texts=None) -> dict:
+    """Q1. text = the user's own latest words; prior_texts = the user's earlier turns. An elliptical latest turn
+    (no intent of its own, e.g. 'and in Somalia?') inherits the intent and the topic of the earlier user turns."""
+    fr = _frame_one(text)
+    fr["inherited"] = {}
+    # only a turn with content of its own (a structured span or a topic word) leans on earlier turns
+    has_content = bool(fr["topic"] or fr["_spans"])
+    if fr["intent"] == "lookup" and prior_texts and has_content:
+        priors = [_frame_one(p) for p in prior_texts]
+        # the turn leaned on is the latest earlier turn with an intent; the topic comes from that turn only
+        src = next((p for p in reversed(priors) if p["intent"] != "lookup"), None)
+        if src:
+            fr["intent"] = fr["inherited"]["intent"] = src["intent"]
+            fr["money_word"] = fr["money_word"] or src["money_word"]
+            if src["topic"] and not fr["topic"] and not any(s["kind"] in ("sector", "sdg") for s in fr["_spans"]):
+                fr["topic"] = fr["inherited"]["topic"] = src["topic"]
+                fr["residual_terms"] = src["residual_terms"]
+                fr["defer"] = fr["defer"] or src["defer"]
+    fr["structured_spans"] = [dict(s) for s in fr["_spans"]]
+    return fr
+
+
+def public(fr: dict) -> dict:
+    return {k: v for k, v in fr.items() if not k.startswith("_")}
+
+
+# -------------------------------------------------------------------------------------- Q3 gate --
+def _close_name(topic: str):
+    """Sector or SDG name from the snapshot close to the topic (token containment, else string similarity)."""
+    cands = [(r["name"].strip(), "sector") for r in _read_csv("nodes_sectors.csv")
+             if (r.get("name") or "").strip() and len(r["name"]) <= 60 and r["sector_key"] != "1:99810"]
+    cands += [(r["name"].strip(), "SDG") for r in _read_csv("nodes_sdgs.csv")]
+    ttoks = [t for t in norm(topic).split() if len(t) >= 4]
+    best, score = None, 0.0
+    for name, kind in dict.fromkeys(cands):
+        ntoks = [t for t in norm(name).split() if len(t) >= 4 and t not in STOPWORDS]
+        overlap = sum(1 for n in ntoks for t in ttoks if n in t or t in n)
+        ratio = difflib.SequenceMatcher(None, norm(topic), norm(name)).ratio()
+        s = overlap + ratio if overlap else (ratio if ratio >= 0.75 else 0)
+        if s > score:
+            best, score = (name, kind), s
+    return best
+
+
+def _first(fr, kind):
+    return next((s for s in fr["_spans"] if s["kind"] == kind), None)
+
+
+def kb_count(query, country=None, publisher=None):
+    """Number of activities kb_search matches for (query, country, publisher), all of them (no limit), or None when the
+    KB is not available. The topic clarify and the list answer use this same count, so their numbers agree."""
+    try:
+        from tools.adapter import kb_path
+        from kb.search import search
+        return len(search(query, country or None, publisher or None, None, 1_000_000, kb_path()))
+    except Exception:
+        return None
+
+
+def _kb_filters(fr):
+    c, p = _first(fr, "country"), _first(fr, "publisher")
+    return (c["value"] if c else None), (p["value"] if p else None)
+
+
+def kb_hits(topic, fr):
+    """Q2: how many activities mention the topic under the question's country / publisher (kb_search), or None.
+    Used only in the clarify text and to decide whether a list option can return anything."""
+    return kb_count(topic, *_kb_filters(fr))
+
+
+def _clean(s):
+    return re.sub(r"[,;]", " ", s).strip()
+
+
+def _activities(n):
+    return f"{n} activity" if n == 1 else f"{n} activities"
+
+
+def topic_clarify(topic: str, fr: dict, hits=None) -> dict:
+    """Options use exactly the filters the hit count used: 'List [<publisher>] activities that mention <topic>[ in
+    <country>]' (left out when keyword search finds none), then the closest sector / SDG count if any."""
+    inherited = fr.get("inherited", {}).get("topic") == topic
+    c, p = _kb_filters(fr)
+    where = f" in {HOTSPOTS.get(c, {}).get('name', c)}" if c else ""
+    pub = f"{PUBLISHER_NAMES.get(p, p)} " if p else ""
+    options = []
+    if hits != 0:
+        options.append(_clean(f"List {pub}activities that mention {topic}{where}"))
+    close = _close_name(topic)
+    if close:
+        options.append(_clean(f"Count {pub}activities{where} classified under {close[0]}"))
+    expl = (f"The topic '{topic}' comes from your earlier question. " if inherited else "")
+    expl += (f"The data has no field for '{topic}', so a count or amount restricted to it cannot be computed from "
+             f"structured fields. ")
+    caveat = "may miss records in other languages (many WFP records are in French)"
+    if hits is None:
+        expl += f"Keyword search over titles and descriptions {caveat}."
+    elif hits == 0:
+        expl += (f"Keyword search over titles and descriptions finds no {pub}activities that mention it{where}; "
+                 f"it {caveat}.")
+    else:
+        n_txt = f"{hits} {pub}activity" if hits == 1 else f"{hits} {pub}activities"
+        expl += (f"Keyword search over titles and descriptions finds {n_txt} that mention it"
+                 f"{where}; it {caveat}.")
+    if options:
+        expl += " candidates: " + ", ".join(options)
+    return {"reasons": [GATE_REASON], "explanation": expl, "options": options}
+
+
+def gate(fr: dict):
+    """Q3: aggregate + topic -> clarify (no planner call). Returns (clarify | None, note)."""
+    if fr["intent"] != "aggregate":
+        return None, None
+    outside = [s["text"] for s in fr["_spans"] if s["kind"] == "country_outside"]
+    codes = [s["text"] for s in fr["_spans"] if s["kind"] == "code_value"]
+    if codes:
+        return None, f"Q3: classification code value {codes} -> planner decides"
+    kinds = {s["kind"] for s in fr["_spans"]}
+    if "scheme" in kinds and kinds & {"sector", "sdg"}:
+        return None, "Q3: classification scheme with a structured sector/SDG value -> planner decides"
+    if outside:
+        return None, f"Q3: country outside the snapshot coverage {outside} -> planner decides (coverage abstain expected)"
+    if fr["defer"]:
+        fams = sorted({c for c, _ in fr["defer"]})
+        return None, f"Q3: abstain-family wording {[c for _, c in fr['defer']]} ({', '.join(fams)}) -> planner decides"
+    if not fr["topic"]:
+        return None, None
+    note = f"Q3: aggregate over topic {fr['topic']!r}" + (" (inherited from an earlier turn)" if fr.get("inherited", {}).get("topic") else "")
+    return topic_clarify(fr["topic"], fr, kb_hits(fr["topic"], fr)), note + " -> clarify topic_scope"
+
+
+# ------------------------------------------------------------------------------- Q4 plan check --
+SCALAR_COUNT_TOOLS = {"count_activities", "count_transactions", "count_organisations", "count_locations",
+                      "count_activities_by_sector"}
+CODE_PROPS = {"code", "country_code", "sector_key", "sdg_key", "iati_identifier", "ref", "publisher", "currency",
+              "default_currency", "type", "status", "role", "tx_id", "source_id", "location_id"}
+_STR = r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\""
+_LIT = rf"(?:{_STR}|(-?\d+(?:\.\d+)?)|(true|false)|(\$\w+))"
+# properties a $parameter filter may stand for when its value is not given (accepted as bound)
+PARAM_PROPS = {"publisher", "ref", "name", "code", "country_code", "country", "date", "year", "start_date", "end_date",
+               "start_actual", "end_actual", "start_planned", "end_planned", "currency", "default_currency", "status",
+               "type", "role", "sector_key", "sdg_key"}
+
+
+def _lit(m, i):
+    for g in (m.group(i), m.group(i + 1), m.group(i + 2), m.group(i + 3), m.group(i + 4)):
+        if g is not None:
+            return g.lower()
+    return ""
+
+
+def _resolve_params(cy: str, params: dict | None) -> str:
+    """Substitute $name by the plan's own argument value (a quoted literal or a number); unknown names stay."""
+    def sub(m):
+        v = (params or {}).get(m.group(1))
+        if v is None or isinstance(v, (dict, list, tuple)):
+            return m.group(0)
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return str(v)
+        return "'" + str(v).replace("'", "\\'") + "'"
+    return re.sub(r"\$(\w+)", sub, cy or "")
+
+
+def parse_cypher(cy: str, params: dict | None = None) -> dict:
+    """{filters: [(prop, op, literal)], struct: text, text_matches: [(operand, literal)], fulltext: bool}.
+    Comments removed; filters and struct come from the part before the last RETURN; struct has string literals and
+    'AS alias' removed."""
+    s = re.sub(r"//[^\n]*|/\*.*?\*/", " ", _resolve_params(cy, params), flags=re.S)
+    rets = list(re.finditer(r"(?i)\breturn\b", s))
+    body = s[:rets[-1].start()] if rets else s
+    filters = []
+    for m in re.finditer(rf"(\w+)\s*:\s*{_LIT}", body):
+        filters.append((m.group(1).lower(), ":", _lit(m, 2)))
+    for m in re.finditer(rf"(\w+)\s*\)?\s*(=|<>|<=|>=|<|>)\s*(?:date\s*\(\s*)?{_LIT}", body, re.I):
+        filters.append((m.group(1).lower(), m.group(2), _lit(m, 3)))
+    for m in re.finditer(r"(\w+)\s*\)?\s+in\s*\[([^\]]*)\]", body, re.I):
+        for lm in re.finditer(_STR + r"|(-?\d+)|(\$\w+)", m.group(2)):
+            filters.append((m.group(1).lower(), "in", next(g for g in lm.groups() if g is not None).lower()))
+    struct = re.sub(_STR, "''", body)
+    struct = re.sub(r"(?i)\bas\s+\w+", " ", struct).lower()
+    text_matches = []
+    list_lits = [x.lower() for lm in re.finditer(r"\[([^\]]*)\]", s) for x in re.findall(r"'([^']*)'|\"([^\"]*)\"", lm.group(1))
+                 for x in [x[0] or x[1]] if x]
+    for m in re.finditer(rf"([\w.]+)\s*\)?\s*(?:contains|starts\s+with|ends\s+with|=~)\s*(?:tolower\s*\(\s*)?"
+                         rf"(?:{_STR}|(\$\w+)|([A-Za-z_]\w*))", s, re.I):
+        op = m.group(1).split(".")[-1].lower()
+        if m.group(5) is not None:   # a variable: any(w IN [...] WHERE x CONTAINS w), ALL/reduce/list comprehension forms
+            text_matches += [(op, lit) for lit in list_lits] or [(op, "")]
+            continue
+        lit = next((g for g in (m.group(2), m.group(3), m.group(4)) if g is not None), "")
+        text_matches.append((op, lit.lower()))
+    for m in re.finditer(r"(?i)\bin\s+split\s*\(\s*(?:tolower\s*\(\s*)?([\w.]+)", s):
+        text_matches.append((m.group(1).split(".")[-1].lower(), ""))
+    fulltext = bool(re.search(r"(?i)db\.index\.fulltext|fulltext\.query|apoc\.text\.", s))
+    return {"filters": filters, "struct": struct, "text_matches": text_matches, "fulltext": fulltext}
+
+
+def _full_args(tool, args):
+    """Arguments with defaults filled (validation only, nothing runs); raw args when validation fails."""
+    try:
+        from tools.templates import TOOLS, validate_args
+        if tool in TOOLS:
+            return validate_args(tool, args)
+        from tools.adapter import RETRIEVAL_TOOLS, validate_retrieval_args
+        if tool in RETRIEVAL_TOOLS:
+            kw, measure = validate_retrieval_args(tool, args)
+            return {**kw, "measure": measure}
+    except Exception:
+        pass
+    return dict(args or {})
+
+
+def _norm_value(name, v):
+    s = str(v).strip()
+    if name in g1spans.PUBLISHER_ARGS:
+        alias = {p: k for p, kind, k in LEXICON if kind == "publisher"}
+        return (g1spans.PUBLISHER_VALUES.get(s.lower()) or alias.get(norm(s)) or s).lower()
+    if name in g1spans.COUNTRY_ARGS:
+        return g1spans.COUNTRY_VALUES.get(s.lower(), s).lower()
+    return s.lower()
+
+
+def plan_view(tool, args, cypher=""):
+    """Structural view of a plan: free Cypher -> parse_cypher; other tools -> {arg: [normalised values]}."""
+    if tool == "free_cypher":
+        return {"free": True, "tool": tool, **parse_cypher(cypher, args)}
+    vals = {}
+    for k, v in _full_args(tool, args).items():
+        if v is None or v == [] or v == "":
+            continue
+        vals[k] = [_norm_value(k, x) for x in (v if isinstance(v, (list, tuple)) else [v])]
+    text = "\n".join([tool or ""] + [f"{k}=" + ",".join(v) for k, v in vals.items()])
+    return {"free": False, "tool": tool or "", "args": vals, "struct": text}
+
+
+def _args_any(view, names, pred):
+    return any(pred(k, x) for k, xs in view["args"].items() if names is None or k in names for x in xs)
+
+
+def _filt_any(view, props, pred):
+    """A filter whose value is an unresolved $parameter is accepted on a matching property (its value is the plan's)."""
+    for p, op, lit in view["filters"]:
+        if props is not None and p not in props:
+            continue
+        if lit.startswith("$"):
+            if p in (props or PARAM_PROPS):
+                return True
+            continue
+        if pred(p, op, lit):
+            return True
+    return False
+
+
+def _wb(term, s):
+    return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", s or "") is not None
+
+
+def is_bound(span, view) -> bool:
+    kind, val = span["kind"], span["value"]
+    free = view["free"]
+    if kind == "code_value":
+        if not free:
+            return _args_any(view, None, lambda k, x: val in x)
+        return _filt_any(view, None, lambda p, op, l: val in l)
+    if kind == "attribute":
+        return re.search(ATTRIBUTES[val][1], view["struct"]) is not None
+    if kind in ("publisher", "publisher_ambiguous"):
+        slugs = {val} if kind == "publisher" else {"oxfamgb", "oxfamus"}
+        refs = {r for s in slugs for r in _PUB_REFS[s]}
+        labels = {norm(PUBLISHERS[s]["label"]) for s in slugs}
+        if not free:
+            return _args_any(view, g1spans.PUBLISHER_ARGS, lambda k, x: x in slugs)
+        return _filt_any(view, None, lambda p, op, l: (p == "publisher" and l in slugs) or (p == "ref" and l in refs)
+                         or (p == "name" and norm(l) in labels))
+    if kind in ("country", "country_ambiguous", "country_outside"):
+        codes = {val.lower()} if kind != "country_ambiguous" else {"cd", "cg"}
+        names = {n for c in codes for n in COUNTRY_NAMES.get(c.upper(), ())}
+        if not free:
+            return _args_any(view, g1spans.COUNTRY_ARGS + ("countries",), lambda k, x: x in codes or norm(x) in names)
+        return _filt_any(view, None, lambda p, op, l: (p in ("code", "country_code", "country") and l in codes)
+                         or (p == "name" and norm(l) in names))
+    if kind == "organisation":
+        names = ORG_NAMES.get(val, set())
+        hit = lambda s: any(s == n or _wb(n, s) for n in names if len(n) >= 2)  # noqa: E731
+        part = lambda s: len(s) >= 3 and any(_wb(s, n) for n in names)  # noqa: E731  a distinctive word of the name
+        if not free:
+            return _args_any(view, None, lambda k, x: hit(norm(x)))
+        return (_filt_any(view, None, lambda p, op, l: hit(norm(l)))
+                or any(hit(norm(l)) or part(norm(l)) for _, l in view["text_matches"]))
+    if kind == "year":
+        y = str(val)
+        ends = ("_to", "_before")
+        if not free:
+            return _args_any(view, None, lambda k, x: x == y or x.startswith(y + "-")
+                             or (x == f"{val + 1}-01-01" and k.endswith(ends)))
+        return _filt_any(view, None, lambda p, op, l: l.startswith(y + "-") or (l == y and p.endswith("year"))
+                         or (l == f"{val + 1}-01-01" and op == "<"))
+    if kind == "date":
+        if not free:
+            return _args_any(view, None, lambda k, x: x == val)
+        return _filt_any(view, None, lambda p, op, l: l == val)
+    if kind == "currency":
+        c = val.lower()
+        if not free:
+            return _args_any(view, ("currency", "default_currency"), lambda k, x: x == c)
+        return _filt_any(view, ("currency", "default_currency"), lambda p, op, l: l == c)
+    if kind == "status":
+        if not free:
+            return _args_any(view, ("status",), lambda k, x: x == val)
+        return _filt_any(view, ("status", "status_name"), lambda p, op, l: l == val or (p == "status_name" and _wb(span["text"], norm(l))))
+    if kind == "transaction_type":
+        name = TRANSACTION_TYPE[val].lower()
+        if not free:
+            return _args_any(view, ("type_code", "transaction_type", "transaction_types"), lambda k, x: x in (val, name))
+        return _filt_any(view, ("type", "type_name"), lambda p, op, l: l in (val, name))
+    if kind == "role":
+        if not free:
+            return (_args_any(view, ("participant_role", "participant_role_2"), lambda k, x: x == val)
+                    or (val == "1" and "funder" in view["tool"]))
+        return _filt_any(view, ("role", "role_name"), lambda p, op, l: l == val or (p == "role_name" and _wb(span["text"].split()[0], l)))
+    if kind == "sector":
+        code = val.split(":", 1)[-1]
+        if not free:
+            return _args_any(view, ("sector_key",), lambda k, x: x == val.lower())
+        return _filt_any(view, ("sector_key", "code", "name"), lambda p, op, l: l == val.lower() or (p == "code" and l == code)
+                         or (p == "name" and norm(l) == span["text"]))
+    if kind == "sdg":
+        if not free:
+            return "sdg" in view["tool"] or _args_any(view, None, lambda k, x: x == val)
+        return _filt_any(view, ("sdg_key", "code", "name"), lambda p, op, l: l in (val, val.split(":")[-1]) or norm(l) == span["text"])
+    return True
+
+
+def _topic_bound(fr, view) -> bool:
+    terms = list(fr["residual_terms"] if fr.get("topic") else []) + list(fr.get("names") or [])
+    if not terms:
+        return True
+    if view["free"]:
+        lits = [norm(l) for _, _, l in view["filters"]]
+    else:
+        lits = [norm(x) for xs in view["args"].values() for x in xs]
+    return any(_wb(t, l) for t in terms for l in lits)
+
+
+# ------------------------------------------------------------------------------ "Understood as" --
+_MONTH_ABBR = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+_HAS = {"has_actual_start": "an actual start date", "has_actual_end": "an actual end date",
+        "has_planned_start": "a planned start date", "has_planned_end": "a planned end date", "has_location": "a location",
+        "has_sdg": "an SDG link", "has_sector": "a sector", "has_budget": "a budget", "has_transaction": "a transaction",
+        "has_negative_transaction": "a negative transaction"}
+_ROLE_NAME = {"1": "funding", "2": "accountable", "3": "extending", "4": "implementing"}
+_STATUS_NAME = {"1": "in the pipeline", "2": "in implementation", "3": "completed", "4": "closed", "5": "cancelled",
+                "6": "suspended"}
+_MEASURE = {"net": "net", "amount": "positive", "adjustments": "negative (adjustment)"}
+_FIELD = {"start_actual": "actual start date", "end_actual": "actual end date", "start_planned": "planned start date",
+          "end_planned": "planned end date", "last_updated": "update date"}
+_HEAD = {
+    "count_activities": "Count of activities", "count_transactions": "Count of transactions",
+    "count_organisations": "Count of organisations", "count_locations": "Count of named locations",
+    "count_activities_by_sector": "Count of activities", "activities_per_publisher": "Activities per publisher",
+    "activities_per_publisher_by_country": "Activities per publisher", "hotspot_countries_per_publisher":
+    "Hotspot countries per publisher", "activities_by_match_basis": "Activities by how the hunger filter kept them",
+    "latest_update_per_publisher": "Latest update date per publisher", "activities_with_location_per_publisher":
+    "Activities with a location, per publisher", "activities_per_sdg": "Activities per SDG",
+    "participants_by_role": "Organisations per participation role", "multi_publisher_participants":
+    "Organisations working with several publishers", "top_funders": "Top funders", "shared_partners":
+    "Partners shared by two publishers", "negative_transactions_per_publisher": "Negative transactions per publisher",
+    "rt_activities": "List of activities", "rt_shared_partners": "Shared partners", "rt_top_funders": "Top funders",
+}
+_IGNORE = {"limit", "exclude_self", "match_type"}
+_CODE_NAME = {**{c: n[0] for c, _i3, n in world_countries.rows()}, **{c: v["name"] for c, v in HOTSPOTS.items()}}
+
+
+def _a(word):
+    return ("an " if word[:1].lower() in "aeiou" else "a ") + word
+
+
+def _date(v):
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(v))
+    return f"{int(m.group(3))} {_MONTH_ABBR[int(m.group(2)) - 1]} {m.group(1)}" if m else None
+
+
+def _pub(v):
+    slug = g1spans.PUBLISHER_VALUES.get(str(v).strip().lower()) or {norm(n): k for k, n in PUBLISHER_NAMES.items()}.get(norm(str(v)))
+    return PUBLISHER_NAMES.get(slug or str(v).lower())
+
+
+def _country(v):
+    code = g1spans.COUNTRY_VALUES.get(str(v).strip().lower(), str(v).strip().upper())
+    return _CODE_NAME.get(code)
+
+
+def _tx_name(v):
+    v = str(v)
+    name = TRANSACTION_TYPE.get(v) or next((n for n in TRANSACTION_TYPE.values() if n.lower() == v.lower()), None)
+    return name.lower() if name else None
+
+
+def _arg_phrase(k, v):
+    """One readable phrase per argument, or None when the argument is unknown (the line is then hidden)."""
+    if k in ("publisher", "publisher_a", "publisher_b"):
+        n = _pub(v)
+        return n and f"by {n}"
+    if k == "publishers":
+        ns = [_pub(x) for x in (v if isinstance(v, (list, tuple)) else str(v).split(","))]
+        return None if None in ns else "of " + " and ".join(ns)
+    if k in ("country_code", "country"):
+        n = _country(v)
+        return n and f"in {n}"
+    if k == "status":
+        return _STATUS_NAME.get(str(v))
+    if k == "humanitarian":
+        return {"1": "marked humanitarian", "0": "not marked humanitarian"}.get(str(v))
+    if k in _HAS:
+        return ("with " if v in (True, "true", "1", 1) else "without ") + _HAS[k]
+    if k == "transaction_type":
+        n = _tx_name(v)
+        return n and f"with {_a(n)} transaction"
+    if k in ("participant_role", "participant_role_2"):
+        n = _ROLE_NAME.get(str(v))
+        return n and f"with {_a(n)} organisation"
+    if k in ("currency", "default_currency"):
+        c = str(v).upper()
+        return re.fullmatch(r"[A-Z]{3}", c) and (f"in {c}" if k == "currency" else f"with default currency {c}")
+    if k == "sign":
+        return {"positive": "with positive values", "negative": "with negative values", "zero": "with zero values"}.get(str(v))
+    if k == "type_code":
+        n = _tx_name(v)
+        return n and f"of type {n}"
+    if k in ("start_from", "date_from", "year_from"):
+        d = _date(v) or (str(v) if re.fullmatch(r"\d{4}", str(v)) else None)
+        return d and ("starting " if k == "start_from" else "") + f"from {d}"
+    if k in ("start_to", "date_to", "actual_start_before", "actual_end_before"):
+        d = _date(v)
+        pre = {"start_to": "starting before", "date_to": "before", "actual_start_before": "actually started before",
+               "actual_end_before": "actually ended before"}[k]
+        return d and f"{pre} {d}"
+    if k == "year_to":
+        return re.fullmatch(r"\d{4}", str(v)) and f"up to {v}"
+    if k == "min_publishers":
+        return f"with at least {int(v)} publishers"
+    if k == "sector_key":
+        name = next(((r.get("name") or "").strip() for r in _read_csv("nodes_sectors.csv") if r["sector_key"] == v), "")
+        return f"classified under {name if name else v}"
+    if k == "by_publisher":
+        return "per publisher" if v in (True, "true") else ""
+    if k == "by":
+        return {"year": "per year", "quarter": "per quarter", "month": "per month"}.get(str(v))
+    return None
+
+
+def render_plan(tool, args) -> str | None:
+    """'Understood as' line in plain language: one short phrase per tool plus one phrase per argument, built from the
+    code tables. Unknown tools or arguments, and free Cypher, give None (the line is hidden)."""
+    try:
+        args = {k: v for k, v in (args or {}).items() if v not in (None, "", []) and k not in _IGNORE}
+        if tool == "kb_search":
+            q = str(args.pop("query", "")).strip()
+            if not q:
+                return None
+            head = f"Keyword search for '{q}'"
+        elif tool in ("transaction_total", "rt_transaction_totals", "funding_over_time", "rt_funding_over_time"):
+            m = _MEASURE.get(str(args.pop("measure", "net" if not tool.startswith("rt_") else "amount")))
+            t = _tx_name(args.pop("type_code", args.pop("transaction_type", "1")))
+            if not (m and t):
+                return None
+            head = f"Total {m} {t}" if "total" in tool else f"{m.capitalize()} {t} over time"
+        elif tool == "budget_total":
+            kind = {"1": "original", "2": "revised"}.get(str(args.pop("type_code", "")))
+            st = {"1": "indicative", "2": "committed"}.get(str(args.pop("status_code", "")))
+            if not (kind and st):
+                return None
+            head = f"Total of {kind} {st} budgets"
+        elif tool == "date_extreme":
+            which, field = str(args.pop("which", "")), _FIELD.get(str(args.pop("field", "")))
+            if which not in ("earliest", "latest") or not field:
+                return None
+            head = f"{which.capitalize()} {field}"
+        elif tool in ("top_funders", "rt_top_funders"):
+            args.pop("type_code", None); args.pop("transaction_types", None); args.pop("measure", None)
+            head = _HEAD[tool]
+        elif tool in _HEAD:
+            head = _HEAD[tool]
+        else:
+            return None
+        phrases = []
+        for k, v in args.items():
+            ph = _arg_phrase(k, v)
+            if ph is None or ph is False:
+                return None
+            if ph:
+                phrases.append(ph)
+        return head + (": " + ", ".join(phrases) if phrases else "")
+    except Exception:
+        return None
+
+
+def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
+    """Q4 on an answer plan. -> {"action": None|"retry"|"clarify"|"topic_clarify", "error", "clarify", "notes"}."""
+    res = {"action": None, "error": None, "clarify": None, "notes": []}
+    if not tool:
+        return res
+    view = plan_view(tool, args, cypher)
+    aggregate_like = fr["intent"] == "aggregate" or (fr["intent"] == "list" and fr.get("money_word"))
+    # keyword matching over free text in free Cypher, for an aggregate (or a list that asks for money/totals)
+    if aggregate_like and view["free"]:
+        span_texts = {norm(s["text"]) for s in fr["_spans"]} | {n for s in fr["_spans"] if s["kind"] == "organisation"
+                                                               for n in ORG_NAMES.get(s["value"], ())}
+
+        def named(lit):    # the literal is (a distinctive word of) a name the question itself states
+            lt = norm(lit)
+            return bool(lt) and (lt in span_texts or (len(lt) >= 3 and any(_wb(lt, n) for n in span_texts)))
+        kw = [(op, lit) for op, lit in view["text_matches"] if op not in CODE_PROPS and not named(lit)]
+        if kw or view["fulltext"]:
+            topic = fr["topic"] or next((l for _, l in kw if l and not l.startswith("$")), "") or "the keyword"
+            topic = re.sub(r"[()?*.^$|\\]", "", topic).strip() or "the keyword"
+            res.update(action="topic_clarify", clarify=topic_clarify(topic, fr, kb_hits(topic, fr)))
+            res["notes"].append(f"Q4: {fr['intent']} via keyword matching (CONTAINS/STARTS WITH/regex/split/full-text) "
+                                f"in free_cypher -> blocked, clarify topic_scope ({topic!r})")
+            return res
+    # a list question answered by a scalar count
+    if fr["intent"] == "list" and tool in SCALAR_COUNT_TOOLS:
+        res.update(action="retry", error=(f"The question asks for a list, but {tool} returns a single count. Use a tool "
+                                          f"that returns one row per item (rt_activities, kb_search) or free_cypher."))
+        res["notes"].append(f"Q4: list question answered by count tool {tool} -> blocked, retry")
+        return res
+    # backstop: an aggregate with a topic or partial names, answered by a plan that binds none of them
+    if fr["intent"] == "aggregate" and (fr.get("topic") or fr.get("names")) and tool != "kb_search" and not _topic_bound(fr, view):
+        topic = fr.get("topic") or " ".join(fr["names"])
+        res.update(action="topic_clarify", clarify=topic_clarify(topic, fr, kb_hits(topic, fr)))
+        res["notes"].append(f"Q4: aggregate with topic/names {topic!r} answered by {tool} binding none of them -> clarify topic_scope")
+        return res
+    unbound = [s for s in fr["_spans"] if not is_bound(s, view)]
+    for s in unbound:
+        if s["kind"] == "publisher_ambiguous":
+            res.update(action="clarify", clarify={"reasons": ["organisation_scope"], "explanation": g1spans.AMBIGUOUS_PUBLISHER[2]})
+            res["notes"].append("Q4: ambiguous organisation 'Oxfam' left unbound by the plan -> clarify organisation_scope")
+            return res
+        if s["kind"] == "country_ambiguous":
+            res.update(action="clarify", clarify={"reasons": ["country_scope"], "explanation": g1spans.AMBIGUOUS_COUNTRY[2]})
+            res["notes"].append("Q4: ambiguous country 'Congo' left unbound by the plan -> clarify country_scope")
+            return res
+    if unbound:
+        desc = ", ".join(f"'{s['text']}' ({s['kind'].replace('_', ' ')})" for s in unbound)
+        if retried:
+            res["notes"].append(f"Q4: still unbound after one retry: {desc} (unchanged)")
+        else:
+            res.update(action="retry", error=f"The question states {desc}, but the plan does not apply it. Add it as a "
+                                             f"tool argument or a filter, or clarify.")
+            res["notes"].append(f"Q4: unbound structured span(s) {desc} -> retry")
+    return res
+
+
+__all__ = ["frame", "public", "gate", "check_plan", "topic_clarify", "intent_of", "extract_spans", "plan_view",
+           "parse_cypher", "is_bound", "render_plan", "LEXICON", "STOPWORDS", "GENERIC", "DEFER_FAMILIES", "GATE_REASON",
+           "SCALAR_COUNT_TOOLS"]

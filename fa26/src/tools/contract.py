@@ -100,6 +100,11 @@ V1_REASONS = ["NEEDS_DATA_MISSING", "HISTORY_UNAVAILABLE", "FUNDING_DEFINITION_R
               "CURRENCY_BASIS_REQUIRED", "PERIOD_REQUIRED", "RAW_XML_UNAVAILABLE"]
 
 
+# reason codes emitted only by deterministic gates, never offered to the planner (its prompt is unchanged):
+# topic_scope = an aggregate over a topic the data has no field for (tools/qframe.py, Q3/Q4).
+GATE_REASONS = ["topic_scope"]
+
+
 def invalid_reasons(reasons, vocabulary) -> list[str]:
     vocab = set(vocabulary or [])
     return [r for r in (reasons or []) if r not in vocab]
@@ -143,4 +148,4 @@ Give EXACTLY ONE reason code per V2Q* clarify or abstain; never add the legacy u
 
 
 __all__ = ["valid_evidence_id", "clean_evidence", "evidence_error", "scalar_kind", "normalise_facts",
-           "invalid_reasons", "single_v2_reason", "SCOPE_PRIORITY", "V1_REASONS", "V2_REASON_GUIDE", "manifest_files", "SCALAR_KEYS"]
+           "invalid_reasons", "single_v2_reason", "SCOPE_PRIORITY", "V1_REASONS", "GATE_REASONS", "V2_REASON_GUIDE", "manifest_files", "SCALAR_KEYS"]

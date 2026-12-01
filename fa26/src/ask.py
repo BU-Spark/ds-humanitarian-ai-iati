@@ -32,19 +32,24 @@ from dotenv import load_dotenv
 
 FA26 = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
-for p in (FA26 / "src", FA26 / "benchmark"):
+for p in (FA26, FA26 / "src", FA26 / "benchmark"):  # FA26: `from kb import tool`
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from config import SNAPSHOT_DIR                                                        # noqa: E402
 from text2cypher_eval import guard_query                                               # noqa: E402
-from tools.adapter import run_any, catalog_all, ToolClarification                      # noqa: E402
+from tools.adapter import run_any, catalog_all, ToolClarification, ToolCoverage, is_coverage_error  # noqa: E402
+from tools import spans, qframe                                                        # noqa: E402
 from tools.contract import (evidence_error, clean_evidence, normalise_facts, single_v2_reason,  # noqa: E402
-                            V1_REASONS, V2_REASON_GUIDE)
+                            invalid_reasons, V1_REASONS, V2_REASON_GUIDE, GATE_REASONS)
 
 REASON_CODES = V1_REASONS + ["funding_scope", "organisation_scope", "country_scope", "outcomes_unavailable",
                              "misuse_unavailable", "balances_unavailable", "identity_unavailable",
                              "forecast_unavailable", "coverage_unavailable", "exchange_rates_unavailable",
                              "personal_details_unavailable"]
+# reasons an engine OUTPUT may carry: the planner's vocabulary plus the codes only deterministic gates emit
+# (topic_scope from the question-frame gate, tools/qframe.py). The planner prompt keeps REASON_CODES only.
+OUTPUT_REASON_CODES = REASON_CODES + GATE_REASONS
 DEFAULT_MODEL = "anthropic/claude-sonnet-4-6"
 
 SCHEMA_SHORT = '''Graph (loaded by fa26/retrieval/load_neo4j.py): (:Organisation {ref,name,publisher,source_id})-[:REPORTS]->(:Activity) and
@@ -106,7 +111,9 @@ class S(TypedDict, total=False):
     qid: str; question: str; contract: str; value_type: str
     raw: str; status: str; reasons: list; explanation: str; tool: Optional[str]; args: dict; cypher: str
     error: Optional[str]; retries: int; rows: list; facts: dict; model_calls: int; timings: dict
-    tokens: dict; cache: dict; plan_out: dict
+    tokens: dict; cache: dict; plan_out: dict; checks: list; coverage_error: Optional[str]
+    frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool
+    list_total: Optional[int]
 
 
 ROUTES = ("auto",)  # routes open to callers; "template_only" and "free_cypher_only" are reserved for the comparison view
@@ -122,6 +129,114 @@ def _timed(stage, fn):
         out["timings"] = tm
         return out
     return node
+
+
+def g1_span_check(st, out):
+    """G1 (tools/spans.py): an entity argument the question does not support, next to an ambiguous mention,
+    turns the plan into a clarify before any tool runs. Other unsupported values only add a note."""
+    if out.get("status") != "answer" or not out.get("tool") or out.get("error"):
+        return out
+    res = spans.check(st["question"], out["tool"], out.get("args") or {})
+    if res["notes"]:
+        out["checks"] = list(dict.fromkeys(list(st.get("checks") or []) + res["notes"]))
+    if res["clarify"]:
+        out.update(status="clarify", reasons=res["clarify"]["reasons"], explanation=res["clarify"]["explanation"], error=None)
+    return out
+
+
+# counts and money never come from kb_search (one place; matched on the original question)
+COUNT_MONEY = re.compile(r"\b(how\s+many|number\s+of|count\s+of|how\s+much|totals?|sum\s+of|budgets?|spend(?:s|ing)?|spent|"
+                         r"amounts?|value\s+of|funding\s+amount|funded\s+amount)\b", re.I)
+KB_COUNT_MONEY_ERROR = ("kb_search lists activities by keyword; it cannot answer counts or money. "
+                        "Use a count or money tool, or clarify.")
+
+
+def kb_count_money_check(st, out):
+    """Rule 2: a planned kb_search for a count or money question is not run; the error sends it back to the planner."""
+    if out.get("status") != "answer" or out.get("tool") != "kb_search" or out.get("error"):
+        return out
+    m = COUNT_MONEY.search(st["question"])
+    if m:
+        out["error"] = KB_COUNT_MONEY_ERROR
+        out["checks"] = list(out.get("checks") or st.get("checks") or []) + [
+            f"kb_search blocked: question asks for a count or amount ({m.group(0)!r})"]
+    return out
+
+
+def frame_gate(st):
+    """Q1 + Q3 (tools/qframe.py): frame the user's own text; an aggregate over a topic with no structured field
+    is answered with a topic_scope clarify before any planner call. Pass-through decisions go to frame['decisions'],
+    decisions that change or annotate the flow go to checks. Fail safe: any exception passes the question on unchanged."""
+    try:
+        fr = qframe.frame(st.get("frame_text") or st["question"], st.get("prior_texts"))
+        cl, note = qframe.gate(fr)
+    except Exception as e:
+        return {"frame": None, "checks": list(st.get("checks") or []) + [f"Q1/Q3 skipped (fail safe): {type(e).__name__}: {str(e)[:120]}"]}
+    fr["decisions"] = [f"Q1: intent={fr['intent']} topic={fr['topic']!r} spans={len(fr['_spans'])}",
+                       note or "Q3: pass (no aggregate over a topic)"]
+    out = {"frame": fr}
+    if note:
+        out["checks"] = list(st.get("checks") or []) + [note]
+    if cl:
+        out.update(status="clarify", reasons=cl["reasons"], explanation=cl["explanation"], options=cl["options"],
+                   tool=None, args={}, error=None, rows=[])
+    return out
+
+
+def q4_check(st, out):
+    """Q4 (tools/qframe.py): every structured span of the question bound by the plan; ambiguous organisation or
+    country left unbound -> clarify; aggregate by CONTAINS over free text -> topic_scope clarify; list question
+    answered by a scalar count -> retry; other unbound spans -> one retry naming them."""
+    fr = st.get("frame")
+    if not fr or out.get("status") != "answer" or not out.get("tool") or out.get("error"):
+        return out
+    try:
+        res = qframe.check_plan(fr, out["tool"], out.get("args") or {}, out.get("cypher") or "", retried=bool(st.get("q4_retried")))
+    except Exception as e:   # fail safe: the plan goes on unchanged
+        out["checks"] = list(out.get("checks") or st.get("checks") or []) + [f"Q4 skipped (fail safe): {type(e).__name__}: {str(e)[:120]}"]
+        return out
+    fr = dict(fr, decisions=list(fr.get("decisions") or []) + (res["notes"] or [f"Q4: pass ({len(fr['_spans'])} spans bound)"]))
+    out["frame"] = fr
+    if res["notes"]:
+        out["checks"] = list(dict.fromkeys(list(out.get("checks") or st.get("checks") or []) + res["notes"]))
+    if res["action"] == "retry":
+        out["error"] = res["error"]
+        if "unbound" in res["notes"][-1]:
+            out["q4_retried"] = True
+    elif res["action"] in ("clarify", "topic_clarify"):
+        out.update(status="clarify", reasons=res["clarify"]["reasons"], explanation=res["clarify"]["explanation"],
+                   options=res["clarify"].get("options") or [], error=None)
+    return out
+
+
+def kb_no_match_text(st, args):
+    fr = st.get("frame") or {}
+    c = (args or {}).get("country")
+    where = f" in {spans.HOTSPOTS.get(str(c).upper(), {}).get('name', c)}" if c else ""
+    return (f"No activities matching '{fr.get('topic') or (args or {}).get('query')}' were found{where}. Keyword search "
+            f"covers activity titles and descriptions and may miss records in other languages (many WFP records are "
+            f"in French), so this does not show that no such activities exist.")
+
+
+_COVERAGE_PLAIN = [
+    (re.compile(r"unknown hotspot country (['\"])(.+?)\1"), "{} is not one of the 13 hotspot countries in this snapshot."),
+    (re.compile(r"(['\"])(.+?)\1 is not one of the 13 hotspot countries"), "{} is not one of the 13 hotspot countries in this snapshot."),
+    (re.compile(r"(['\"])(.+?)\1 is a known organisation but it does not appear"), "{} does not appear in this snapshot."),
+    (re.compile(r"resolved to ()(.+?) \([^)]*\), which is not one of\s+the three publishers"),
+     "{} is not one of the three publishers in this snapshot."),
+    (re.compile(r"publisher(?:_[ab])?=(['\"])(.*?)\1 not in"), "{} is not one of the three publishers in this snapshot."),
+]
+
+
+def coverage_abstain(st, raw):
+    """User-facing abstain for an out-of-coverage tool error: a plain sentence (no parameter names, codes or enum
+    lists) plus what the snapshot holds. The raw tool error goes to checks for debugging."""
+    first = next((t.format(m.group(2)) for rx, t in _COVERAGE_PLAIN for m in [rx.search(raw)] if m),
+                 "This request falls outside what the snapshot covers.")
+    return {"rows": [], "facts": {}, "status": "abstain", "reasons": ["coverage_unavailable"], "error": None,
+            "explanation": first + " The snapshot holds only hunger-related activities of Oxfam GB, Oxfam America "
+                                   "and WFP in the 13 hunger-hotspot countries.",
+            "checks": list(st.get("checks") or []) + [f"coverage: {raw[:300]}"]}
 
 
 def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_retries=2, cache=None):
@@ -141,7 +256,7 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         if cache is not None and not st.get("error") and plan_key(st) in cache["plan"]:
             p = cache["plan"][plan_key(st)]
             hits["plan"] = True
-            return {**copy.deepcopy(p), "error": None, "rows": [], "plan_out": p, "cache": hits}
+            return q4_check(st, kb_count_money_check(st, g1_span_check(st, {**copy.deepcopy(p), "error": None, "rows": [], "plan_out": p, "cache": hits})))
         human = f"Question {st['qid']}: {st['question']}\nContract: {st.get('contract', '')}\nValue type: {st.get('value_type', 'auto')}"
         if st.get("error"):
             human += f"\n\nYour previous attempt failed: {st['error']}\nPrevious choice: tool={st.get('tool')} args={json.dumps(st.get('args'))}\nReturn a corrected JSON object."
@@ -155,8 +270,8 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             if not st["qid"].startswith("Q"): reasons = single_v2_reason(reasons, status)
             err = None if status != "answer" or tool else "no tool chosen"
             p = {"raw": text, "status": status, "reasons": reasons, "explanation": expl, "tool": tool, "args": args, "cypher": cypher}
-            return {**p, "args": copy.deepcopy(args), "error": err, "rows": [], "model_calls": st.get("model_calls", 0) + 1,
-                    "tokens": tok, "plan_out": copy.deepcopy(p)}
+            return q4_check(st, kb_count_money_check(st, g1_span_check(st, {**p, "args": copy.deepcopy(args), "error": err, "rows": [],
+                                      "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": copy.deepcopy(p)})))
         except Exception as e:
             return {"raw": text, "status": "answer", "tool": None, "error": f"unparseable JSON: {type(e).__name__}", "rows": [],
                     "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": None}
@@ -172,14 +287,29 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             res, hit = cached_result(key, lambda: run_any(run_cypher, st["tool"], st["args"]))
             if hit: st_cache = dict(st.get("cache") or {}); st_cache["result"] = True
             else: st_cache = st.get("cache") or {}
-            return {"rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
+            fr = st.get("frame") or {}
+            if st["tool"] == "kb_search" and not res["rows"] and fr.get("intent") == "list" and fr.get("topic"):
+                # list + topic, zero keyword hits: an answer with no facts and the language caveat (no retry, no raw error)
+                return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache, "error": None,
+                        "kb_no_match": True, "explanation": kb_no_match_text(st, res["params"]),
+                        "checks": list(st.get("checks") or []) + ["Q3: list over a topic, kb_search found 0 rows -> no-match answer"]}
+            list_total = None
+            if st["tool"] == "kb_search" and res["rows"]:
+                prm = res["params"]       # how many match in all, with the same query and filters (qframe.kb_count)
+                list_total = len(res["rows"]) if len(res["rows"]) < int(prm.get("limit") or 10) else \
+                    (qframe.kb_count(prm.get("query"), prm.get("country"), prm.get("publisher")) or len(res["rows"]))
+            return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
                     "error": None if res["rows"] or st.get("value_type") == "decimal" else "tool returned no rows"}
         except ToolClarification as e:
             ids = [str(c.get("id", c)) for c in e.candidates]
             scope = "country_scope" if ids and all(len(i) == 2 and i.isupper() for i in ids) else "organisation_scope"
             return {"rows": [], "status": "clarify", "reasons": [scope], "error": None,
                     "explanation": f"{e}; candidates: " + ", ".join(ids[:5])}
+        except ToolCoverage as e:  # short-circuit: abstain now, no retry and no free_cypher fallback
+            return {**coverage_abstain(st, str(e)), "coverage_error": str(e)[:300]}
         except Exception as e:
+            if is_coverage_error(e):
+                return {**coverage_abstain(st, str(e)), "coverage_error": str(e)[:300]}
             return {"rows": [], "error": f"{type(e).__name__}: {str(e)[:300]}"}
 
     def run_free(st):
@@ -199,7 +329,12 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
     def format_(st):
         if cache is not None and not st.get("error") and st.get("plan_out"):
             cache["plan"][plan_key(st)] = copy.deepcopy(st["plan_out"])
+        if st["status"] == "answer" and st.get("error") and st.get("coverage_error"):  # sticky fallback (short-circuit missed)
+            out = coverage_abstain(st, st["coverage_error"]); out.pop("rows")
+            out["checks"].append(f"F: retries ended on an out-of-coverage error ({st['error'][:200]})")
+            return out
         if st["status"] != "answer" or st.get("error"): return {"facts": {}}
+        if st.get("kb_no_match"): return {"facts": {}}
         rows = st.get("rows") or [{"key": "total", "value": 0, "evidence": []}]
         for r in rows: r["evidence"] = clean_evidence(r.get("evidence"))[0]
         facts = rows_to_facts(rows, st.get("value_type", "auto"))
@@ -217,7 +352,9 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                  ("free", _timed("query_ms", run_free)), ("format", _timed("format_ms", format_)),
                  ("retry", lambda st: {"retries": st.get("retries", 0) + 1})]:
         g.add_node(n, f)
-    g.set_entry_point("plan")
+    g.add_node("frame", _timed("frame_ms", frame_gate))
+    g.set_entry_point("frame")
+    g.add_conditional_edges("frame", lambda st: "format" if st.get("status") == "clarify" else "plan", {"format": "format", "plan": "plan"})
     g.add_conditional_edges("plan", after_plan, {"format": "format", "retry": "retry", "free": "free", "template": "template"})
     g.add_conditional_edges("template", after_exec, {"retry": "retry", "format": "format"})
     g.add_conditional_edges("free", after_exec, {"retry": "retry", "format": "format"})
@@ -256,7 +393,7 @@ class Engine:
     """One model, one graph, one router. ask() returns the answer contract plus provenance."""
 
     def __init__(self, model: str = DEFAULT_MODEL, env_path: Path = FA26 / ".env", run_cypher=None, llm=None,
-                 snapshot_dir: Path = FA26 / "benchmark" / "snapshot", cache: bool = False):
+                 snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False):
         load_dotenv(env_path, override=False)
         self.model = model
         self.llm = llm or make_llm(model)
@@ -270,9 +407,12 @@ class Engine:
         self._rows: dict[str, list[dict]] = {}
         self._n = 0
 
-    def ask(self, question: str, qid: str | None = None, route: str = "auto", contract: str = "", value_type: str = "auto") -> dict:
+    def ask(self, question: str, qid: str | None = None, route: str = "auto", contract: str = "", value_type: str = "auto",
+            frame_text: str | None = None, prior_texts: list | None = None) -> dict:
         """route: only "auto" (the planner decides) is open; other values raise ValueError.
-        contract / value_type: the public benchmark fields (Q01-Q20 carry them); empty for live questions."""
+        contract / value_type: the public benchmark fields (Q01-Q20 carry them); empty for live questions.
+        frame_text / prior_texts (follow-up threads): the user's own latest words and earlier turns. The question
+        frame (tools/qframe.py) is built from them, never from a model rewrite; default: the question itself."""
         if route not in ROUTES:
             raise ValueError(f"route {route!r} is not enabled; open routes: {list(ROUTES)}")
         self._n += 1
@@ -280,7 +420,8 @@ class Engine:
         t0 = time.time()
         try:
             st = self.router.invoke({"qid": qid, "question": question, "contract": contract or "", "value_type": value_type or "auto",
-                                     "retries": 0, "model_calls": 0, "tokens": {"in": 0, "out": 0}, "cache": {}})
+                                     "retries": 0, "model_calls": 0, "tokens": {"in": 0, "out": 0}, "cache": {},
+                                     "frame_text": frame_text or question, "prior_texts": list(prior_texts or [])})
         except Exception as e:
             st = {"status": "answer", "facts": {}, "reasons": [], "error": f"{type(e).__name__}: {str(e)[:200]}", "retries": 0}
         total_ms = round((time.time() - t0) * 1000, 1)
@@ -291,13 +432,22 @@ class Engine:
                "facts": st.get("facts", {}) if status == "answer" else {},
                "reasons": st.get("reasons", []) if status != "answer" else [],
                "explanation": st.get("explanation"), "tool": st.get("tool"), "args": st.get("args"),
+               "plan_raw": st.get("raw"),
                "cypher": st.get("cypher"), "error": st.get("error"), "retries": st.get("retries", 0),
                "model": self.model, "route": route, "latency_ms": total_ms,
                "model_calls": st.get("model_calls", 0), "timings": timings,
                "tokens": st.get("tokens") or {"in": 0, "out": 0},
                "cache": {"plan": bool((st.get("cache") or {}).get("plan")), "result": bool((st.get("cache") or {}).get("result"))},
+               "checks": st.get("checks") or [],
+               "frame": qframe.public(st["frame"]) if st.get("frame") else None,
+               "options": (st.get("options") or []) if status == "clarify" else [],
+               "list_total": st.get("list_total") if status == "answer" else None,
+               "understood_as": qframe.render_plan(st.get("tool"), st.get("args")) if status == "answer" and st.get("tool") else None,
                "path": ("free_cypher" if st.get("tool") == "free_cypher" else "tool") if status == "answer" and st.get("tool") else status}
         out["evidence_count"] = sum(len(f["evidence"]) for f in out["facts"].values())
+        bad = invalid_reasons(out["reasons"], OUTPUT_REASON_CODES)
+        if bad:
+            out["checks"] = list(out["checks"]) + [f"reasons outside the output vocabulary: {bad}"]
         return out
 
     def evidence_rows(self, answer: dict, limit: int | None = 50) -> list[dict]:
@@ -323,4 +473,5 @@ class Engine:
         if self.driver: self.driver.close()
 
 
-__all__ = ["Engine", "build_router", "build_system", "make_llm", "connect_neo4j", "REASON_CODES", "DEFAULT_MODEL", "ROUTES"]
+__all__ = ["Engine", "build_router", "build_system", "make_llm", "connect_neo4j", "REASON_CODES", "OUTPUT_REASON_CODES",
+           "DEFAULT_MODEL", "ROUTES"]

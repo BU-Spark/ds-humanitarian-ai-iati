@@ -194,8 +194,24 @@ class ThreadTests(unittest.TestCase):
         for q in ("How much funding did Oxfam provide?", "How many activities target Yemen?"):
             self.assertFalse(needs_rewrite(q), q)
 
+    def test_topic_scope_options_and_frame_from_user_words(self):
+        r = self.client.post("/api/ask", json={"question": "How many cash voucher projects target Haiti?"}).json()
+        self.assertEqual((r["answer"]["status"], r["answer"]["reasons"], r["answer"]["model_calls"]), ("clarify", ["topic_scope"], 0))
+        self.assertEqual(r["thread"]["options"][0], "List activities that mention cash voucher in Haiti")
+        r2 = self.client.post("/api/ask", json={"question": "and in Somalia?", "thread_id": r["thread"]["id"]}).json()
+        self.assertEqual((r2["answer"]["status"], r2["answer"]["reasons"]), ("clarify", ["topic_scope"]))   # framed from the user's turns
+        self.assertIn("comes from your earlier question", r2["answer"]["explanation"])
+        self.assertEqual(r2["thread"]["options"][0], "List activities that mention cash voucher in Somalia")
+
+    def test_answer_carries_understood_as(self):
+        r = self.client.post("/api/ask", json={"question": "How many activities does WFP have?"}).json()
+        self.assertEqual(r["answer"]["understood_as"], "Count of activities: by WFP")
+
     def test_clarify_options(self):
         from threads import clarify_options
+        self.assertEqual(clarify_options({"status": "clarify", "reasons": ["topic_scope"], "options": ["List activities that mention x"],
+                                          "explanation": "No field. candidates: List activities that mention x"}),
+                         ["List activities that mention x"])
         a = {"status": "clarify", "reasons": ["organisation_scope"], "explanation": "ambiguous; candidates: GB-CHC-202918, US-EIN-23-7069110"}
         self.assertEqual(clarify_options(a), ["GB-CHC-202918", "US-EIN-23-7069110"])
         self.assertIn("I mean expenditure", clarify_options({"status": "clarify", "reasons": ["funding_scope"]}))
@@ -203,3 +219,79 @@ class ThreadTests(unittest.TestCase):
         o = clarify_options({"status": "clarify", "reasons": ["organisation_scope"],
                              "explanation": "Oxfam could refer to Oxfam GB (oxfamgb) or Oxfam America (oxfamus)."})
         self.assertEqual(o, ["I mean Oxfam GB", "I mean Oxfam America"])
+
+
+@unittest.skipUnless(HAVE_DEPS, "fastapi / langgraph not installed")
+class TopicKbEndToEndTests(unittest.TestCase):
+    """topic_scope clarify -> option click -> list, against a real KB built from the pinned snapshot: the count in the
+    clarify text, the option filters and the list size ('Showing N of M') must agree."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        import tempfile
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.kb = Path(cls.tmp.name) / "kb.sqlite"
+        subprocess.run([sys.executable, "-m", "kb.build", "--graph-dir", str(SNAP.resolve()), "--out", str(cls.kb)],
+                       cwd=FA26, check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        from unittest import mock
+        self.env = mock.patch.dict("os.environ", {"IATI_KB_PATH": str(self.kb)})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        import server
+        server._engine = None
+
+    def thread(self, plans):
+        import server
+        from ask import Engine
+        server.THREADS = server.ThreadStore()
+        server._engine = Engine(llm=FakeListChatModel(responses=plans or ["{}"]), run_cypher=lambda q, p=None: [], snapshot_dir=SNAP)
+        return TestClient(server.app)
+
+    @staticmethod
+    def kb_plan(**args):
+        return json.dumps({"status": "answer", "tool": "kb_search", "args": args, "explanation": "x"})
+
+    def test_many_hits_option_click_shows_n_of_m(self):
+        c = self.thread([self.kb_plan(query="cash", country="SO")])
+        r = c.post("/api/ask", json={"question": "How many cash projects target Somalia?"}).json()
+        self.assertIn("finds 15 activities that mention it in Somalia", r["answer"]["explanation"])
+        self.assertEqual(r["thread"]["options"][0], "List activities that mention cash in Somalia")
+        r2 = c.post("/api/ask", json={"question": r["thread"]["options"][0], "thread_id": r["thread"]["id"]}).json()
+        a = r2["answer"]
+        self.assertEqual((a["status"], len(a["facts"]), a["list_total"]), ("answer", 10, 15))
+        self.assertEqual(a["understood_as"], "Keyword search for 'cash': in Somalia")
+
+    def test_publisher_in_option_when_count_used_it(self):
+        c = self.thread([self.kb_plan(query="cash", country="SO", publisher="wfp")])
+        r = c.post("/api/ask", json={"question": "How many cash projects does WFP run in Somalia?"}).json()
+        self.assertIn("finds 2 WFP activities that mention it in Somalia", r["answer"]["explanation"])
+        self.assertEqual(r["thread"]["options"][0], "List WFP activities that mention cash in Somalia")
+        a = c.post("/api/ask", json={"question": r["thread"]["options"][0], "thread_id": r["thread"]["id"]}).json()["answer"]
+        self.assertEqual((len(a["facts"]), a["list_total"]), (2, 2))
+        self.assertEqual(a["understood_as"], "Keyword search for 'cash': in Somalia, by WFP")
+
+    def test_singular(self):
+        r = self.thread([]).post("/api/ask", json={"question": "How many irrigation projects target Yemen?"}).json()
+        self.assertIn("finds 1 activity that mention", r["answer"]["explanation"])
+
+    def test_zero_hits_only_sector_option(self):
+        r = self.thread([]).post("/api/ask", json={"question": "How many nutritionist projects are there?"}).json()
+        self.assertIn("finds no activities that mention it", r["answer"]["explanation"])
+        self.assertEqual(r["thread"]["options"], ["Count activities classified under Basic nutrition"])
+
+    def test_zero_hits_no_sector_no_buttons(self):
+        r = self.thread([]).post("/api/ask", json={"question": "How many submarine projects are there?"}).json()
+        a = r["answer"]
+        self.assertEqual((a["status"], a["reasons"], r["thread"]["options"]), ("clarify", ["topic_scope"], []))
+        self.assertIn("finds no activities that mention it", a["explanation"])
+        self.assertIn("other languages", a["explanation"])
+        self.assertNotIn("candidates:", a["explanation"])

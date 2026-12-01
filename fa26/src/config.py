@@ -157,6 +157,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 RAW_DIR = pathlib.Path(os.environ["IATI_RAW_DIR"]).resolve() if os.environ.get("IATI_RAW_DIR") else ROOT / "data" / "raw"
 GRAPH_DIR = ROOT / "data" / "graph"
 REVIEW_DIR = ROOT / "data" / "review"
-KB_PATH = ROOT / "data" / "kb" / "kb.sqlite"
+# the one pinned snapshot shared by src/ask.py, src/tools/adapter.py and the KB build
+SNAPSHOT_DIR = ROOT / "benchmark" / "snapshot"
+# kb_search KB: IATI_KB_PATH (the Docker image sets it), else the default build location
+KB_PATH = pathlib.Path(os.environ["IATI_KB_PATH"]) if os.environ.get("IATI_KB_PATH") else ROOT / "data" / "kb" / "kb.sqlite"
 
 REGISTRY_API = "https://iatiregistry.org/api/3/action"

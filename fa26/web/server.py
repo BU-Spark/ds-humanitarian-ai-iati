@@ -137,6 +137,7 @@ def ask(body: AskIn, request: Request, response: Response):
     else:
         tid = body.thread_id
     history = [t["standalone"] for t in thread["turns"]]
+    prior_user = [t["question"] for t in thread["turns"]]     # the user's own earlier words (question frame)
     standalone, rw_usage = question, {"in": 0, "out": 0}
     if history and needs_rewrite(question):
         try:
@@ -144,7 +145,8 @@ def ask(body: AskIn, request: Request, response: Response):
         except Exception:      # the rewrite is a convenience: on failure the follow-up is asked as typed
             standalone = question
     try:
-        answer = eng.ask(standalone, route=body.route)
+        # the engine answers the standalone question, but frames it from the user's own words (never the rewrite)
+        answer = eng.ask(standalone, route=body.route, frame_text=question, prior_texts=prior_user)
     except ValueError as e:
         raise HTTPException(423, str(e))
     answer["question"] = question

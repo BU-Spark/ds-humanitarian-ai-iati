@@ -27,6 +27,9 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import os
+import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -34,7 +37,7 @@ from .templates import TOOLS as TEMPLATE_TOOLS, run_tool as run_template, tool_c
 
 FA26 = Path(__file__).resolve().parents[2]
 RETRIEVAL_DIR = FA26 / "retrieval"
-SNAPSHOT_DIR = FA26 / "benchmark" / "snapshot"
+from config import SNAPSHOT_DIR  # noqa: E402  (shared with src/ask.py)
 
 MEASURES = ("amount", "adjustments", "net")
 TX_TYPES = ("Incoming Funds", "Outgoing Commitment", "Disbursement", "Expenditure")  # exact names in Alex's TRANSACTION_TYPE_NAMES
@@ -51,6 +54,33 @@ class ToolClarification(ToolError):
     def __init__(self, message, candidates):
         super().__init__(message)
         self.candidates = candidates or []
+
+
+class ToolCoverage(ToolError):
+    """The request names something outside the snapshot's coverage (a country that is not one of the 13
+    hotspots, an organisation that is not one of the three publishers or not in the graph)."""
+
+
+# the one place where tool messages are classified as out-of-coverage
+_COVERAGE_PATTERNS = [re.compile(p, re.I) for p in (
+    r"unknown hotspot country",                       # kb/search.py
+    r"is not one of the 13 hotspot countries",        # retrieval resolve_entity (country)
+    r"does not appear in this graph",                 # retrieval resolve_entity (organisation)
+    r"which is not one of\s+the three publishers",     # retrieval tools._publisher
+)]
+# kb_search / template publisher enum: coverage only when the value is not a spelling of a snapshot publisher
+_PUBLISHER_ENUM = re.compile(r"\bpublisher(?:_[ab])?=(['\"])(.*?)\1 not in \['oxfamgb'")
+_KNOWN_PUBLISHER_SPELLINGS = {"oxfamgb", "oxfamus", "wfp", "oxfam gb", "oxfam america", "oxfam great britain",
+                              "oxfam uk", "oxfam us", "oxfam usa", "world food programme", "world food program",
+                              "oxfam", "oxfam gb (great britain)"}
+
+
+def is_coverage_error(message) -> bool:
+    msg = str(message or "")
+    if any(p.search(msg) for p in _COVERAGE_PATTERNS):
+        return True
+    m = _PUBLISHER_ENUM.search(msg)
+    return bool(m) and m.group(2).strip().lower() not in _KNOWN_PUBLISHER_SPELLINGS
 
 
 # --------------------------------------------------------------------------------------- catalogue --
@@ -125,8 +155,23 @@ def retrieval_catalog() -> str:
 
 
 def catalog_all() -> str:
-    """Template catalogue first (deterministic Cypher), then the retrieval tools."""
-    return template_catalog() + "\n" + retrieval_catalog()
+    """Template catalogue first (deterministic Cypher), then the retrieval tools, then KB search."""
+    base = template_catalog() + "\n" + retrieval_catalog()
+    arm = os.environ.get("IATI_KB_CATALOG", "neutral")    # neutral (default): KB card last; 0: no KB card (experiments)
+    if arm == "0":
+        return base
+    if arm != "neutral":
+        raise ValueError(f"IATI_KB_CATALOG={arm!r}; use neutral (default) or 0")
+    from kb import tool as kb_tool
+    sig = kb_tool.catalog_line().split("): ", 1)[0]
+    return base + "\n" + sig + "): " + NEUTRAL_DESCRIPTION
+
+
+# The KB card keeps kb_search's signature with a neutral description: no examples, organisation names or assertive
+# wording (a one-line catalogue change flipped a benchmark answer, so the wording is fixed here).
+NEUTRAL_DESCRIPTION = ("Keyword search over activity titles and descriptions. Returns matching activities, one per row: "
+                       "key=iati_identifier, value=title. Use only for questions about the content of activities; "
+                       "not for counts or money.")
 
 
 # ----------------------------------------------------------------------------------- arg handling --
@@ -259,7 +304,8 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
     if status == "error":
         if res.get("candidates"):
             raise ToolClarification(res.get("coverage_note") or "ambiguous entity", res["candidates"])
-        raise ToolError(res.get("coverage_note") or "retrieval tool error")
+        note = res.get("coverage_note") or "retrieval tool error"
+        raise (ToolCoverage if is_coverage_error(note) else ToolError)(note)
     rows = rows_to_facts(name, res, measure, index)
     if status == "no_results":
         if name in MONEY_TOOLS:   # benchmark convention: a zero cites the tables searched
@@ -272,14 +318,71 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
 
 
 def run_any(run_cypher, name: str, args: dict, **kw) -> dict:
-    """Dispatch: retrieval tools by their 'rt_' name, otherwise a Cypher template."""
+    """Dispatch: retrieval tools by their 'rt_' name, otherwise a Cypher template. An argument error that
+    means "outside the snapshot" is re-raised as ToolCoverage (other errors pass through unchanged)."""
+    try:
+        return _run_any(run_cypher, name, args, **kw)
+    except ToolClarification:
+        raise
+    except ToolCoverage:
+        raise
+    except ValueError as e:
+        if is_coverage_error(e):
+            raise ToolCoverage(str(e)) from e
+        raise
+
+
+def _run_any(run_cypher, name: str, args: dict, **kw) -> dict:
     if name in RETRIEVAL_TOOLS:
         return run_retrieval(name, args, **kw)
     if name in TEMPLATE_TOOLS:
         return run_template(run_cypher, name, args)
+    if name == "kb_search":
+        from kb import tool as kb_tool
+        if "min_confidence" in (args or {}):
+            raise ToolError("kb_search: min_confidence is not supported (the snapshot has no confidence column)")
+        try:
+            return kb_tool.run(args, kb_path=kb_path())
+        except ValueError as e:
+            raise ToolError(str(e)) from e
     raise ToolError(f"unknown tool {name!r}")
 
 
-__all__ = ["RETRIEVAL_TOOLS", "MONEY_TOOLS", "MEASURES", "ToolError", "ToolClarification",
+# ------------------------------------------------------------------------------- kb_search guard --
+_KB_CHECKED: set[str] = set()
+
+
+def kb_path() -> Path:
+    """IATI_KB_PATH, checked once per path: kb_meta source must be SNAPSHOT_DIR and its activity
+    count must equal the rows of SNAPSHOT_DIR/nodes_activities.csv. Raises ToolError otherwise."""
+    raw = os.environ.get("IATI_KB_PATH")
+    if not raw:
+        raise ToolError("kb_search needs IATI_KB_PATH (a KB built with "
+                        "`python -m kb.build --graph-dir benchmark/snapshot --out FILE`)")
+    path = Path(raw)
+    if str(path) in _KB_CHECKED:
+        return path
+    if not path.is_file():
+        raise ToolError(f"kb_search: IATI_KB_PATH={raw} does not exist")
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        meta = dict(db.execute("SELECT key, value FROM kb_meta"))
+    except sqlite3.Error as e:
+        raise ToolError(f"kb_search: {raw} has no readable kb_meta ({e})") from e
+    finally:
+        db.close()
+    csv.field_size_limit(10_000_000)
+    with (SNAPSHOT_DIR / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
+        n_rows = sum(1 for _ in csv.DictReader(fh))
+    src = meta.get("source", "")
+    if not src or Path(src).resolve() != SNAPSHOT_DIR.resolve():
+        raise ToolError(f"kb_search: KB source {src!r} is not the snapshot dir {SNAPSHOT_DIR}; refusing")
+    if str(meta.get("activities")) != str(n_rows):
+        raise ToolError(f"kb_search: KB has {meta.get('activities')} activities, snapshot has {n_rows}; refusing")
+    _KB_CHECKED.add(str(path))
+    return path
+
+
+__all__ = ["RETRIEVAL_TOOLS", "MONEY_TOOLS", "MEASURES", "ToolError", "ToolClarification", "ToolCoverage", "is_coverage_error",
            "retrieval_catalog", "catalog_all", "validate_retrieval_args", "rows_to_facts", "for_model",
            "run_retrieval", "run_any", "activity_index", "load_retrieval"]

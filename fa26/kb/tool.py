@@ -35,8 +35,7 @@ TOOL = {
                   "doc": "topic words; put a fixed phrase in double quotes"},
         "country": {"type": "text", "required": False, "doc": "ISO-2 hotspot code, e.g. SO"},
         "publisher": {"type": "enum", "required": False, "values": list(PUBLISHERS)},
-        "min_confidence": {"type": "enum", "required": False, "values": list(CONFIDENCE_ORDER),
-                           "doc": "leave out the hunger filter's less certain activities"},
+        # min_confidence removed in the experimental copy: the snapshot has no confidence column
         "limit": {"type": "int", "required": False, "default": 10},
     },
 }

@@ -50,6 +50,7 @@ CLARIFY_OPTIONS = {
     "CURRENCY_BASIS_REQUIRED": ["In USD", "In GBP"],
     "organisation_scope": [],          # resolver candidates are used instead; a fixed list could name the wrong organisation
     "country_scope": [],
+    "topic_scope": [],                 # options come from the engine (answer.options / "candidates:")
     "PERIOD_REQUIRED": ["Across all dates", "In 2020", "In 2021"],
 }
 
@@ -63,9 +64,10 @@ def clarify_options(answer: dict) -> list[str]:
     if answer.get("status") != "clarify":
         return []
     out, expl = [], answer.get("explanation") or ""
+    out += [o for o in (answer.get("options") or []) if isinstance(o, str) and o.strip()][:5]   # engine options (topic_scope)
     m = re.search(r"candidates:\s*(.+)$", expl)
     if m:
-        out += [c.strip() for c in m.group(1).split(",") if c.strip()][:5]
+        out += [c.strip() for c in m.group(1).split(",") if c.strip() and c.strip() not in out][:5]
     if "organisation_scope" in (answer.get("reasons") or []):
         out += [f"I mean {n}" for n in PUBLISHER_NAMES if n.lower() in expl.lower()]
     for r in answer.get("reasons") or []:

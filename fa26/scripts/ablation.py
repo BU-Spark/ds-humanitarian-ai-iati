@@ -103,7 +103,9 @@ def main():
                                "model_calls": ans["model_calls"], "tokens_in": ans["tokens"]["in"], "tokens_out": ans["tokens"]["out"],
                                "cache_plan": ans["cache"]["plan"], "cache_result": ans["cache"]["result"],
                                "latency_ms": ans["latency_ms"], **{k: v for k, v in ans["timings"].items() if k != "total_ms"},
-                               "error_kind": (ans["error"] or "").split(":")[0][:60] or None}
+                               "error_kind": (ans["error"] or "").split(":")[0][:60] or None,
+                               "reasons": ans.get("reasons"), "explanation": ans.get("explanation"),
+                               "checks": ans.get("checks"), "plan_raw": ans.get("plan_raw")}
                         recs.append(rec); log.write(json.dumps(rec) + "\n"); log.flush()
                         print(f"{model:<32} {cfg:<9} r{rep} {split:<11} {q['id']:<7} {ans['status']:<8} {ans['path']:<12} "
                               f"calls={ans['model_calls']} tok={ans['tokens']['in']}/{ans['tokens']['out']} {ans['latency_ms']:>8.0f} ms"

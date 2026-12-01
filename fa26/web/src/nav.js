@@ -109,25 +109,53 @@ function leaveThread() {          /* leaving a thread pushes an entry (NAV-2): B
   history.pushState({base: 'home', y: homeY}, '', '/'); showBase('home');
   requestAnimationFrame(() => scrollTo({top: homeY, behavior: 'instant'}));
 }
-const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : v;
-const fmtFact = (k, f) => `<div class="tf"><span>${esc(k)}</span><b>${esc(fmtVal(f.value))}</b>${f.evidence_n == null ? '' : `<em>${f.evidence_n} source row${f.evidence_n === 1 ? '' : 's'}</em>`}</div>`;
+const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v ?? '')) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : (v ?? '');
+const LIST_TOOLS = ['kb_search', 'rt_activities'];        // one fact per activity: key = identifier, value = title or publisher
+const isList = a => LIST_TOOLS.includes(a.tool);
+const fmtFact = (k, f, raw) => {
+  f = f || {}; const n = Number.isFinite(f.evidence_n) ? f.evidence_n : null;
+  return `<div class="tf"><span>${esc(k)}</span><b>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n == null ? '' : `<em>${n} source row${n === 1 ? '' : 's'}</em>`}</div>`;
+};
 const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
+/* turn kinds: failed (no facts with an error), no match (an answer with no facts, no error and an explanation),
+   topic_scope clarify (no data field for the topic), regular answer / clarify / abstain */
+function turnKind(a) {
+  const n = Object.keys(a.facts || {}).length;
+  if (a.status === 'answer' && !n && !a.error && a.explanation) return 'nomatch';
+  if (a.status === 'answer' && (!n || a.error)) return 'failed';
+  if (a.status === 'clarify' && (a.reasons || []).includes('topic_scope')) return 'topic';
+  return a.status;
+}
+const showsDash = a => turnKind(a) === 'answer' && !isList(a);
 function turnHtml(res) {
-  const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {});
-  const failed = a.status === 'answer' && (!facts.length || !!a.error);
-  const kind = failed ? 'stop' : a.status === 'answer' ? 'ok' : 'warn';
-  let body = `<span class="tstat ${kind}">${failed ? 'Could not answer reliably' : STATUS_TXT[a.status] || esc(a.status)}</span>`;
-  if (facts.length && !failed) body += `<div class="tfacts">${facts.slice(0, 6).map(([k, f]) => fmtFact(k, f)).join('')}</div>`;
-  if (a.status !== 'answer' || failed) body += `<p class="texpl">${esc(failed ? FAIL_MSG : a.explanation)}</p>`;
+  const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {}), k = turnKind(a);
+  const label = {failed: 'Could not answer reliably', nomatch: 'No matching activities found', topic: 'No data field for this topic'}[k]
+    || STATUS_TXT[a.status] || esc(a.status);
+  const cls = k === 'failed' ? 'stop' : k === 'answer' ? 'ok' : 'warn';
+  const opts = (t.options || []).filter(o => typeof o === 'string' && o.trim());
+  let expl = k === 'failed' ? FAIL_MSG : (a.explanation || '');
+  if (opts.length) expl = expl.replace(/[;.]?\s*candidates:.*$/s, '.');     // the options are shown as buttons
+  let body = `<span class="tstat ${cls}">${label}</span>`;
+  if (k === 'answer') {
+    const shown = facts.slice(0, isList(a) ? 10 : 6);
+    body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a))).join('')}</div>`;
+    const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);
+    if (total > shown.length) body += `<p class="tmore">Showing ${shown.length} of ${total.toLocaleString('en-US')}; ask to narrow down.</p>`;
+  }
+  if (k !== 'answer' && expl) body += `<p class="texpl">${esc(expl)}</p>`;
   if ((a.reasons || []).length) body += `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>`;
-  if ((t.options || []).length) body += `<div class="opts">${t.options.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
-  if (facts.length && !failed) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
-  return `<div class="qbubble">${esc(a.question)}</div>${t.rewritten ? `<div class="ua">Understood as: “${esc(t.standalone)}”</div>` : ''}<div class="abox">${body}</div><div class="dslot"></div>`;
+  if (opts.length) body += `<div class="opts">${opts.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  if (showsDash(a)) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  /* at most one "Understood as" line: the plan in plain words; for a follow-up without one, the rewritten question */
+  const ua = a.status === 'answer' && typeof a.understood_as === 'string' && a.understood_as.trim()
+    ? `<div class="ua uaplan">Understood as: ${esc(a.understood_as)}</div>`
+    : t.rewritten && t.standalone ? `<div class="ua">Understood as: “${esc(t.standalone)}”</div>` : '';
+  return `<div class="qbubble">${esc(a.question)}</div>${ua}<div class="abox">${body}</div><div class="dslot"></div>`;
 }
 function placeDash(i) {
   const res = TURNS[i]; if (!res) return;
   const slot = turnsEl.querySelectorAll('.turn')[i].querySelector('.dslot');
-  const show = Object.keys(res.answer.facts || {}).length > 0 && !res.answer.error;
+  const show = showsDash(res.answer);
   turnsEl.querySelectorAll('.turn').forEach((n, j) => n.classList.toggle('active', j === i));
   if (!show) { dash.hidden = true; return; }      // never leave an earlier answer's dashboard under a question it does not answer
   slot.appendChild(dash); dash.hidden = false; renderAll(res);
