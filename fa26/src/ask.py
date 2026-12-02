@@ -257,7 +257,7 @@ def kb_no_match_text(st, args):
     c = (args or {}).get("country")
     where = f" in {spans.HOTSPOTS.get(str(c).upper(), {}).get('name', c)}" if c else ""
     return (f"No activities matching '{fr.get('topic') or (args or {}).get('query')}' were found{where}. Keyword search "
-            f"covers activity titles and descriptions and may miss records in other languages (many WFP records are "
+            f"covers activity titles, descriptions, organisation and sector names and may miss records in other languages (many WFP records are "
             f"in French), so this does not show that no such activities exist.")
 
 
@@ -354,9 +354,12 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                         "checks": list(st.get("checks") or []) + ["Q3: list over a topic, kb_search found 0 rows -> no-match answer"]}
             list_total = None
             if st["tool"] == "kb_search" and res["rows"]:
-                prm = res["params"]       # how many match in all, with the same query and filters (qframe.kb_count)
-                # activities that mention every part of the query; may be fewer than the ranked rows shown (say.py words that)
-                list_total = qframe.kb_count(prm.get("query"), prm.get("country"), prm.get("publisher"))
+                prm = res["params"]       # how many match in all, with the same query and filters (kb.search.count)
+                # activities that mention every part of the query; the tool counted them once (raw.mention_all) and
+                # lists them first, so the first min(n, total) rows shown are the counted ones (say.py words the rest)
+                raw_total = (res.get("raw") or {}).get("mention_all")
+                list_total = raw_total if isinstance(raw_total, int) else qframe.kb_count(
+                    prm.get("query"), prm.get("country"), prm.get("publisher"))
             return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
                     "error": None if res["rows"] or st.get("value_type") == "decimal" else "tool returned no rows"}
         except ToolClarification as e:

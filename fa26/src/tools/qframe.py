@@ -569,6 +569,18 @@ def kb_hits(topic, fr):
     return kb_count(topic, *_kb_filters(fr))
 
 
+def kb_any(topic, fr) -> bool:
+    """Whether keyword search would list anything at all for the topic (a partial match counts), so a list option
+    is still offered when no activity mentions every part of the topic but the closest matches exist."""
+    try:
+        from tools.adapter import kb_path
+        from kb.search import search
+        c, p = _kb_filters(fr)
+        return bool(search(topic, c or None, p or None, None, 1, kb_path()))
+    except Exception:
+        return False
+
+
 def _clean(s):
     return re.sub(r"[,;]", " ", s).strip()
 
@@ -585,7 +597,7 @@ def topic_clarify(topic: str, fr: dict, hits=None) -> dict:
     where = f" in {HOTSPOTS.get(c, {}).get('name', c)}" if c else ""
     pub = f"{PUBLISHER_NAMES.get(p, p)} " if p else ""
     options = []
-    if hits != 0:
+    if hits != 0 or kb_any(topic, fr):
         options.append(_clean(f"List {pub}activities that mention {topic}{where}"))
     close = _close_name(topic)
     if close:
@@ -594,15 +606,16 @@ def topic_clarify(topic: str, fr: dict, hits=None) -> dict:
     expl += (f"The data has no field for '{topic}', so a count or amount restricted to it cannot be computed from "
              f"structured fields. ")
     caveat = "may miss records in other languages (many WFP records are in French)"
+    fields = "Keyword search over titles, descriptions, organisation and sector names"
     if hits is None:
-        expl += f"Keyword search over titles and descriptions {caveat}."
+        expl += f"{fields} {caveat}."
     elif hits == 0:
-        expl += (f"Keyword search over titles and descriptions finds no {pub}activities that mention it{where}; "
-                 f"it {caveat}.")
+        expl += (f"{fields} finds no {pub}activities that mention every part of it{where}"
+                 + ("; the closest matches can still be listed. " if options and options[0].startswith("List") else "; ")
+                 + f"it {caveat}.")
     else:
         n_txt = f"{hits} {pub}activity" if hits == 1 else f"{hits} {pub}activities"
-        expl += (f"Keyword search over titles and descriptions finds {n_txt} that mention it"
-                 f"{where}; it {caveat}.")
+        expl += (f"{fields} finds {n_txt} that mention it{where}; it {caveat}.")
     return {"reasons": [GATE_REASON], "explanation": expl, "options": options}
 
 

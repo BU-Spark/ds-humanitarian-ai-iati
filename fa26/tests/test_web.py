@@ -285,13 +285,13 @@ class TopicKbEndToEndTests(unittest.TestCase):
 
     def test_zero_hits_only_sector_option(self):
         r = self.thread([]).post("/api/ask", json={"question": "How many nutritionist projects are there?"}).json()
-        self.assertIn("finds no activities that mention it", r["answer"]["explanation"])
+        self.assertIn("finds no activities that mention every part of it", r["answer"]["explanation"])
         self.assertEqual(r["thread"]["options"], ["Count activities classified under Basic nutrition"])
 
     def test_zero_hits_no_sector_no_buttons(self):
         r = self.thread([]).post("/api/ask", json={"question": "How many submarine projects are there?"}).json()
         a = r["answer"]
         self.assertEqual((a["status"], a["reasons"], r["thread"]["options"]), ("clarify", ["topic_scope"], []))
-        self.assertIn("finds no activities that mention it", a["explanation"])
+        self.assertIn("finds no activities that mention every part of it", a["explanation"])
         self.assertIn("other languages", a["explanation"])
         self.assertNotIn("candidates:", a["explanation"])

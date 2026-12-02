@@ -9,10 +9,10 @@ citations (IATI identifiers) and CSV export.
 A question is split into concepts: a phrase in "double quotes", a group of
 words that mean the same thing (kb/synonyms.py: English, French and
 abbreviations, so "school meals" also finds "repas scolaires"), or a single
-content word. Ranking matches ANY concept, so an activity that matches more
-of them (and rarer ones) ranks higher, BM25-style. count() is stricter: it
-counts the activities that mention EVERY concept, which is what "N
-activities mention X" should mean.
+content word. count() counts the activities that mention EVERY concept,
+which is what "N activities mention X" should mean. search() lists those
+first (bm25 order), then activities matching only some concepts, so a list
+of n rows always starts with min(n, count) counted activities.
 """
 import argparse
 import csv
@@ -154,21 +154,28 @@ def search(query, country=None, publisher=None, min_confidence=None,
     if not fts:
         return []
     where, params = _where(fts, country, publisher, min_confidence)
+    # activities that mention EVERY concept come first (they are what count()
+    # counts, so the first count() rows of a list are exactly the counted
+    # ones), then the closest partial matches, both by bm25
+    all_fts = to_fts_query_all(query, expand)
     sql = f"""
         SELECT a.*, bm25(activities_fts, {', '.join(map(str, WEIGHTS))}) AS bm25,
-               snippet(activities_fts, -1, '[', ']', ' ... ', 24) AS snippet
+               snippet(activities_fts, -1, '[', ']', ' ... ', 24) AS snippet,
+               (a.iati_identifier IN (SELECT iati_identifier FROM activities_fts
+                                      WHERE activities_fts MATCH ?)) AS full_match
         FROM activities_fts JOIN activities a USING (iati_identifier)
         WHERE {where}
-        ORDER BY bm25 LIMIT ?"""
+        ORDER BY full_match DESC, bm25 LIMIT ?"""
     db = _connect(kb_path)
     try:
-        rows = db.execute(sql, [*params, limit]).fetchall()
+        rows = db.execute(sql, [all_fts, *params, limit]).fetchall()
     finally:
         db.close()
     hits = []
     for i, r in enumerate(rows, 1):
         h = dict(r)
         h["rank"] = i
+        h["full_match"] = bool(h["full_match"])
         h["score"] = round(-h.pop("bm25"), 3)  # SQLite's bm25 is lower-is-better
         hits.append(h)
     return hits

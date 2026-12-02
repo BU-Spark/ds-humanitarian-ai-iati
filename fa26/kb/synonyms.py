@@ -13,6 +13,14 @@ negatives): it includes looser wordings ("public works" for cash for work,
 ranks the closest ones first. Keep groups to one concept each, and leave out
 words that mostly mean something unrelated (French "bons", "genre").
 
+Two limits, measured on the data (review of 2026-12-02): the KB tokenizer
+stems words, so a bare member must not share a stem with common unrelated
+text ("savings" -> save -> "save lives", "cooperative" -> "Cooperation" in
+organisation names, "marketing" -> "markets", "wasting" -> "waste", "plants",
+"tools"); and a member must not widen the concept one way ("school children"
+is not "school meals"). tests/test_kb.py checks every single-word member
+against the dataset.
+
 This is a plain list on purpose: it is easy to read and check, and every
 change can be measured with `python -m kb.evaluate` on both question sets.
 """
@@ -21,7 +29,7 @@ GROUPS = [
     # --- assistance types ---------------------------------------------------
     ["school meals", "school meal", "school feeding", "school lunch", "home-grown school feeding",
      "HGSF", "repas scolaire", "repas scolaires", "alimentation scolaire", "cantine scolaire",
-     "cantines scolaires", "school canteen", "school children", "schoolchildren", "school-age children", "age scolaire", "etablissements scolaires", "ecolier", "ecoliers"],
+     "cantines scolaires", "school canteen", "age scolaire", "ecolier", "ecoliers"],
     ["food assistance for assets", "food for assets", "FFA", "food for work", "FFW", "cash for work",
      "CFW", "cash for assets", "asset creation", "asset creation and livelihoods", "ACL",
      "creation d'actifs", "assistance alimentaire pour la creation d'actifs", "vivres contre travail",
@@ -32,7 +40,7 @@ GROUPS = [
      "distributions alimentaires", "food basket", "food parcel", "food ration", "food rations", "food kits", "in-kind food", "in-kind assistance", "vivres", "denrees alimentaires", "assistance en nature", "panier alimentaire"],
     ["cash transfer", "cash-based transfer", "cash based transfer", "CBT", "cash assistance",
      "multipurpose cash", "multi-purpose cash", "MPCA", "MPCT", "unconditional cash",
-     "transfert monetaire", "transferts monetaires", "transferts en especes", "assistance monetaire", "cash grant", "cash distribution", "cash support", "monetary transfer", "transferts en espece", "especes", "cash and voucher", "CVA"],
+     "transfert monetaire", "transferts monetaires", "transferts en especes", "assistance monetaire", "cash grant", "cash distribution", "cash support", "monetary transfer", "transferts en espece", "cash and voucher", "CVA"],
     ["voucher", "e-voucher", "bons d'achat", "coupons alimentaires", "bons alimentaires", "food voucher", "value voucher", "commodity voucher", "cheque alimentaire"],
     ["social protection", "protection sociale", "safety net", "social safety net", "filet de securite",
      "filets de securite", "filets sociaux", "social assistance", "assistance sociale", "social transfer", "social transfers", "transferts sociaux", "shock-responsive", "shock responsive"],
@@ -40,7 +48,7 @@ GROUPS = [
     ["capacity strengthening", "capacity building", "renforcement des capacites"],
 
     # --- nutrition ------------------------------------------------------------
-    ["malnutrition", "undernutrition", "acute malnutrition", "wasting", "MAM", "SAM", "CMAM",
+    ["malnutrition", "undernutrition", "acute malnutrition", "MAM", "SAM", "CMAM",
      "moderate acute malnutrition", "severe acute malnutrition", "malnutrition aigue", "denutrition",
      "therapeutic feeding", "supplementary feeding", "RUTF", "RUSF", "stunting", "retard de croissance", "emaciation", "MUAC", "nutrition treatment", "nutritional treatment", "prise en charge nutritionnelle", "malnourished", "malnutris"],
     ["pregnant and lactating women", "pregnant and breastfeeding women", "pregnant women",
@@ -57,24 +65,24 @@ GROUPS = [
     # --- livelihoods and farming ---------------------------------------------
     ["livelihood", "moyens d'existence", "moyens de subsistance", "income generation", "income-generating", "activites generatrices de revenus", "AGR"],
     ["smallholder", "smallholder farmer", "small-scale farmer", "small farmer", "petit exploitant",
-     "petits exploitants", "petits producteurs", "petits agriculteurs", "small-scale producer", "small producer", "family farming", "family farm", "agriculture familiale", "exploitations familiales", "farmer group", "producer group", "groupements"],
+     "petits exploitants", "petits producteurs", "petits agriculteurs", "small-scale producer", "small producer", "family farming", "family farm", "agriculture familiale", "exploitations familiales", "farmer group", "producer group"],
     ["market access", "access to market", "access to markets", "acces aux marches", "value chain",
      "chaine de valeur", "chaines de valeur", "filiere", "purchase for progress", "P4P",
-     "local procurement", "achats locaux", "marketing", "market linkage", "market linkages", "market system", "market systems", "market development", "commercialisation", "agribusiness", "cooperative", "cooperatives"],
+     "local procurement", "achats locaux", "market linkage", "market linkages", "market system", "market systems", "market development", "commercialisation", "agribusiness",],
     ["farmer", "agriculteur", "producteurs agricoles", "paysan", "grower", "cultivateur", "producteur"],
-    ["seed", "semence", "seedling", "planting material", "boutures", "plants"],
-    ["agricultural inputs", "farm inputs", "intrants agricoles", "intrants", "fertiliser", "fertilizer", "engrais", "tools", "farm tools", "agricultural tools", "outils", "outils agricoles"],
+    ["seed", "semence", "seedling", "planting material", "boutures"],
+    ["agricultural inputs", "farm inputs", "intrants agricoles", "intrants", "fertiliser", "fertilizer", "engrais", "farm tools", "agricultural tools", "outils", "outils agricoles"],
     ["livestock", "betail", "cheptel", "elevage", "animal health", "veterinary", "sante animale", "fodder", "fourrage", "goats", "cattle", "camels", "chevres", "bovins", "restocking"],
     ["pastoralist", "agro-pastoralist", "agropastoralist", "eleveur", "pasteur", "agropasteur"],
     ["fishing", "fisheries", "fisher", "fishermen", "peche", "pecheur", "fish", "aquaculture", "poisson", "pisciculture"],
     ["savings group", "village savings and loan", "VSLA", "savings and loan", "AVEC",
-     "epargne et credit", "microfinance", "micro-finance", "microcredit", "loan", "credit", "revolving fund", "tontine", "village savings", "savings", "epargne"],
+     "epargne et credit", "microfinance", "micro-finance", "microcredit", "loan", "credit", "revolving fund", "tontine", "village savings", "epargne"],
 
     # --- people ---------------------------------------------------------------
     ["internally displaced", "internally displaced people", "internally displaced persons", "IDP",
-     "displaced people", "displaced persons", "deplaces internes", "personnes deplacees", "deplace", "displaced", "displacement", "IDP camps", "deplacement", "IDPs"],
+     "displaced people", "displaced persons", "deplaces internes", "personnes deplacees", "deplace", "displaced", "displacement", "IDP camps", "IDPs"],
     ["refugee", "refugie", "asylum seeker", "demandeurs d'asile", "refugee camp", "camps de refugies"],
-    ["returnee", "rapatrie", "retourne"],
+    ["returnee", "rapatrie"],
     ["women", "femmes", "woman", "female", "femme"],
     ["girls", "filles"],
     ["children", "enfants", "child", "enfant"],
@@ -91,6 +99,6 @@ GROUPS = [
 
     # --- water ----------------------------------------------------------------
     ["WASH", "water sanitation and hygiene", "water, sanitation and hygiene", "EHA",
-     "eau hygiene et assainissement", "eau, hygiene et assainissement", "sanitation", "assainissement", "water supply", "safe water", "clean water", "drinking water", "eau potable", "latrine", "hygiene", "hygiene kits", "hygiene promotion", "water trucking", "borehole", "forage"],
+     "eau hygiene et assainissement", "eau, hygiene et assainissement", "sanitation", "assainissement", "water supply", "safe water", "clean water", "drinking water", "eau potable", "latrine", "hygiene", "hygiene kits", "hygiene promotion", "water trucking", "borehole"],
     ["HIV", "VIH"],
 ]

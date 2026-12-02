@@ -197,15 +197,54 @@ def test_tool_reports_what_it_searched(kb):
     assert raw["mention_all"] == search.count("hunger malnutrition", kb_path=kb)
 
 
-@pytest.mark.skipif(not SNAPSHOT.exists(), reason="benchmark snapshot not in this checkout")
-def test_snapshot_counts_and_french_records(tmp_path):
-    # the KB the website uses (Dockerfile builds it from benchmark/snapshot)
-    snap = build.build(SNAPSHOT, tmp_path / "kb_snapshot.sqlite")
+@pytest.fixture(scope="module")
+def snap(tmp_path_factory):
+    if not SNAPSHOT.exists():
+        pytest.skip("benchmark snapshot not in this checkout")
+    # the KB the website uses (Dockerfile builds it from the pinned dataset)
+    return build.build(SNAPSHOT, tmp_path_factory.mktemp("kb") / "kb_snapshot.sqlite")
+
+
+def _titles_with(snap, text):
+    import sqlite3
+    return sqlite3.connect(snap).execute("SELECT 1 FROM activities WHERE lower(title) LIKE ?", [f"%{text}%"]).fetchall()
+
+
+def test_snapshot_counts_and_french_records(snap):
+    # relative to the dataset, so the test holds when the pinned data is regenerated
     q = "food assistance for assets"
     any_word = len(search.search(q, limit=10_000, kb_path=snap, expand=False))
-    assert any_word > 300                         # 'food' alone is in most records
-    assert 0 < search.count(q, kb_path=snap) < 60  # activities that mention FFA in some form
-    french = [h for h in search.search("school meals", limit=50, kb_path=snap)
-              if "repas scolaires" in h["title"].lower()]
-    assert french and not [h for h in search.search("school meals", limit=50, kb_path=snap, expand=False)
-                           if "repas scolaires" in h["title"].lower()]
+    every_part = search.count(q, kb_path=snap)
+    assert 0 < every_part < any_word                # ANY-word ranking is wider than the every-part count
+    assert every_part == len([h for h in search.search(q, limit=10_000, kb_path=snap) if h["full_match"]])
+    if _titles_with(snap, "repas scolaires"):      # French records are reached only through the synonyms
+        french = [h for h in search.search("school meals", limit=50, kb_path=snap)
+                  if "repas scolaires" in h["title"].lower()]
+        assert french and not [h for h in search.search("school meals", limit=50, kb_path=snap, expand=False)
+                               if "repas scolaires" in h["title"].lower()]
+
+
+def test_list_starts_with_the_counted_activities(snap):
+    for q in ("women farmers", "school meals children", "savings groups"):
+        n = search.count(q, kb_path=snap)
+        hits = search.search(q, limit=10, kb_path=snap)
+        assert [h["full_match"] for h in hits] == [i < n for i in range(len(hits))], q
+
+
+def test_single_word_synonyms_do_not_match_unrelated_text(snap):
+    """The KB tokenizer stems words ("savings" -> save -> "save lives"), so a bare member that matches a large share
+    of the dataset is matching something other than its concept. Multi-word members are exempt."""
+    import sqlite3
+    db = sqlite3.connect(snap)
+    total = db.execute("SELECT count(*) FROM activities").fetchone()[0]
+    wide = []
+    for group in GROUPS:
+        for m in group:
+            if " " in m or "-" in m:
+                continue
+            n = db.execute("SELECT count(*) FROM activities_fts WHERE activities_fts MATCH ?", [search._quote(m)]).fetchone()[0]
+            if n > 0.15 * total:
+                wide.append((m, n))
+    allowed = {"women", "children", "household", "families", "farmer", "food", "hunger", "livelihood", "enfants", "femmes",
+               "sanitation", "hygiene"}          # wide because the concept itself is wide (sector names), not a stem collision
+    assert not [w for w in wide if w[0] not in allowed], (wide, total)
