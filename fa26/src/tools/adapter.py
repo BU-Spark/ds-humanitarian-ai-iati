@@ -374,11 +374,24 @@ def kb_path() -> Path:
     csv.field_size_limit(10_000_000)
     with (SNAPSHOT_DIR / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
         n_rows = sum(1 for _ in csv.DictReader(fh))
-    src = meta.get("source", "")
-    if not src or Path(src).resolve() != SNAPSHOT_DIR.resolve():
-        raise ToolError(f"kb_search: KB source {src!r} is not the snapshot dir {SNAPSHOT_DIR}; refusing")
+    # identity first: a KB built from a pinned dataset carries its snapshot_id and must match the dataset in use;
+    # a KB without one (built from an unpinned directory) must come from this very directory
+    sid = meta.get("snapshot_id") or ""
+    if sid:
+        from dataset import read_manifest
+        try:
+            want = read_manifest(SNAPSHOT_DIR).get("snapshot_id")
+        except OSError:
+            want = None
+        if sid != want:
+            raise ToolError(f"kb_search: KB was built from snapshot {sid[:12]}, the dataset in use is "
+                            f"{(want or 'unpinned')[:12]}; rebuild the KB (scripts/build_dataset.py build)")
+    else:
+        src = meta.get("source", "")
+        if not src or Path(src).resolve() != SNAPSHOT_DIR.resolve():
+            raise ToolError(f"kb_search: KB source {src!r} is not the dataset dir {SNAPSHOT_DIR}; refusing")
     if str(meta.get("activities")) != str(n_rows):
-        raise ToolError(f"kb_search: KB has {meta.get('activities')} activities, snapshot has {n_rows}; refusing")
+        raise ToolError(f"kb_search: KB has {meta.get('activities')} activities, dataset has {n_rows}; refusing")
     _KB_CHECKED.add(str(path))
     return path
 

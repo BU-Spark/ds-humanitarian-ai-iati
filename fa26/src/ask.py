@@ -14,7 +14,7 @@ Relation to notebook 06: same templates, adapter, contract checks and graph shap
 built here (build_system) and differs from notebook 06 cell 13. The benchmark scores reported for notebook 06
 therefore do not automatically describe this engine; it has not been scored on the benchmark itself.
 Files read: fa26/benchmark/snapshot (rows shown by evidence_rows; activity ids via tools.adapter) and, via tools.contract,
-fa26/benchmark/manifest.json (valid evidence ids), and fa26/.env (connection and API keys). No questions or answer keys are read.
+the pinned dataset's manifest.json (valid evidence ids; src/dataset.py), and fa26/.env (connection and API keys). No questions or answer keys are read.
 """
 from __future__ import annotations
 
@@ -562,6 +562,15 @@ class Engine:
         self.snapshot_dir = Path(snapshot_dir)
         self._rows: dict[str, list[dict]] = {}
         self._n = 0
+        self._dataset_check = None
+
+    def dataset_check(self, refresh: bool = False) -> dict:
+        """Whether the graph holds the pinned dataset (src/dataset.py check_graph): checked on first call and kept
+        until refresh=True, except that an unreachable database (ok None) is checked again next time."""
+        if refresh or self._dataset_check is None or self._dataset_check.get("ok") is None:
+            import dataset
+            self._dataset_check = dataset.check_graph(self.run_cypher, self.snapshot_dir)
+        return self._dataset_check
 
     def ask(self, question: str, qid: str | None = None, route: str = "auto", contract: str = "", value_type: str = "auto",
             frame_text: str | None = None, prior_texts: list | None = None, after_clarify: bool = False) -> dict:

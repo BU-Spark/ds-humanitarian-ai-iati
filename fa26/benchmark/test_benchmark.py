@@ -87,15 +87,16 @@ class BenchmarkTests(unittest.TestCase):
     def test_snapshot_hash_tampering_detected_without_touching_snapshot(self):
         with tempfile.TemporaryDirectory(dir=ROOT,prefix='test-snapshot-') as temp:
             dest=Path(temp)
-            for name in load_json(ROOT/'manifest.json')['files']:
+            for name in load_json(common.MANIFEST)['files']:
                 (dest/name).write_bytes((common.SNAPSHOT/name).read_bytes())
+            (dest/'manifest.json').write_bytes(common.MANIFEST.read_bytes())
             with (dest/'nodes_activities.csv').open('ab') as f:f.write(b'\n')
-            with patch.object(common,'SNAPSHOT',dest),self.assertRaisesRegex(ValueError,'hash mismatch'):common.verify_snapshot()
+            with patch.object(common,'SNAPSHOT',dest),patch.object(common,'MANIFEST',dest/'manifest.json'),self.assertRaisesRegex(ValueError,'hash mismatch'):common.verify_snapshot()
 
     def test_all_evidence_resolves_and_zero_count_has_scope(self):
         tables=read_tables()
         valid={r['_source'] for rows in tables.values() for r in rows}
-        valid|={'manifest:'+name for name in load_json(ROOT/'manifest.json')['files']}
+        valid|={'manifest:'+name for name in load_json(common.MANIFEST)['files']}
         for a in self.ref['answers']:
             for fact in a['facts'].values():
                 self.assertTrue(fact['evidence'])

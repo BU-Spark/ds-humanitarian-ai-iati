@@ -26,9 +26,9 @@ PUBS = qframe.PUBLISHER_NAMES                        # slug -> name
 
 
 def fingerprint() -> str:
-    """The snapshot the suggestions were checked against (web/suggest.py offers none when it differs)."""
-    import hashlib
-    return hashlib.sha256((FA26 / "benchmark" / "manifest.json").read_bytes()).hexdigest()[:16]
+    """The dataset the suggestions were checked against (web/suggest.py offers none when it differs)."""
+    import dataset
+    return dataset.fingerprint()
 
 
 def candidates():

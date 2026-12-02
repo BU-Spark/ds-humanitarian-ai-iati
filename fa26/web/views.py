@@ -10,7 +10,15 @@ import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-PUBLISHER_NAMES = {"oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America", "wfp": "WFP"}
+def _publisher_names():
+    try:
+        import dataset
+        return dict(dataset.publisher_names())
+    except Exception:
+        return {"oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America", "wfp": "WFP"}
+
+
+PUBLISHER_NAMES = _publisher_names()
 TX_TYPE_NAMES = {"1": "Incoming funds", "2": "Outgoing commitment", "3": "Disbursement", "4": "Expenditure"}
 TOP = 6          # categories kept per breakdown before the rest is grouped as "Other"
 GRAPH_ACTS = 12  # activities drawn in the evidence subgraph

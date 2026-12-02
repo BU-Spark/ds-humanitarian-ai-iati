@@ -1,0 +1,116 @@
+"""One command for the pinned dataset and everything derived from it (2026-12-02; src/dataset.py is the module).
+
+    python fa26/scripts/build_dataset.py pin --from fa26/data/graph --version 3 --label "pipeline 2026-12-02"
+        copy the pipeline's graph CSVs into the dataset directory and write its manifest.json (hashes, counts,
+        publishers, countries, date range). Refuses to overwrite a pinned dataset unless --version is higher than
+        the one pinned: a changed dataset is a new benchmark version, never a silent edit.
+
+    python fa26/scripts/build_dataset.py build [--no-suggestions]
+        build the keyword KB (kb/build.py) from the dataset, then the follow-up suggestions
+        (scripts/build_suggestions.py; needs NEO4J_* in fa26/.env, the graph must already hold this dataset).
+
+    python fa26/scripts/build_dataset.py check
+        verify the manifest against the files, and report whether the KB and the suggestions were built from it.
+
+The dataset directory is IATI_DATASET_DIR (or IATI_GRAPH_DIR), else fa26/benchmark/snapshot.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+FA26 = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(FA26 / "src"), str(FA26)]
+import dataset  # noqa: E402
+
+
+def pin(src: Path, version: int, label: str, force: bool) -> dict:
+    out = dataset.DATASET_DIR
+    if dataset.manifest_path(out).exists():
+        cur = dataset.read_manifest(out)
+        if not force and int(cur.get("version", 0)) >= version:
+            sys.exit(f"{out} is pinned as version {cur.get('version')} ({cur['snapshot_id'][:12]}); pass a higher "
+                     f"--version to replace it, or --force to re-pin the same version")
+    csvs = sorted(p for p in Path(src).glob("*.csv"))
+    if not csvs:
+        sys.exit(f"no CSV files in {src}")
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.csv"):                       # a stale table from an older pin would break the inventory
+        if old.name not in {p.name for p in csvs}:
+            old.unlink()
+    for p in csvs:
+        shutil.copyfile(p, out / p.name)
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=FA26, text=True).strip()
+    except Exception:
+        commit = None
+    m = dataset.write_manifest(out, version=version, label=label, source_commit=commit,
+                               pinned_on=dt.date.today().isoformat(), source_directory=str(Path(src)))
+    d = m["dataset"]
+    print(f"pinned {len(m['files'])} files from {src} -> {out}\n  version {version}, snapshot {m['snapshot_id'][:16]}, "
+          f"{d['activities']} activities, {d['transactions']} transactions, "
+          f"{', '.join(f'{p['short']} {p['activities']}' for p in d['publishers'].values())}, "
+          f"{len(d['countries'])} countries, {d['activity_start_min']} .. {d['activity_end_max']}")
+    return m
+
+
+def build(suggestions: bool) -> None:
+    m = dataset.manifest()
+    from config import KB_PATH
+    from kb import build as kb_build
+    out = kb_build.build(dataset.DATASET_DIR, KB_PATH)
+    print(f"KB {out} built from snapshot {m['snapshot_id'][:16]}")
+    if suggestions:
+        r = subprocess.run([sys.executable, str(FA26 / "scripts" / "build_suggestions.py")], cwd=FA26.parent)
+        if r.returncode:
+            sys.exit("suggestions failed (is NEO4J_* set and the graph loaded with this dataset?)")
+    check()
+
+
+def check() -> None:
+    m = dataset.verify()
+    d = m.get("dataset") or dataset.describe()
+    print(f"dataset {dataset.DATASET_DIR}: version {m.get('version')} '{m.get('label')}', snapshot {m['snapshot_id'][:16]}, "
+          f"pinned {m.get('pinned_on')}, {d['activities']} activities, {len(d['countries'])} countries, "
+          f"publishers {', '.join(d['publishers'])}")
+    from config import KB_PATH
+    if Path(KB_PATH).is_file():
+        meta = dict(sqlite3.connect(f"file:{KB_PATH}?mode=ro", uri=True).execute("SELECT key, value FROM kb_meta"))
+        ok = meta.get("snapshot_id") == m["snapshot_id"]
+        print(f"KB {KB_PATH}: {'matches' if ok else 'STALE (' + (meta.get('snapshot_id') or 'no id')[:12] + ')'}, "
+              f"{meta.get('activities')} activities, built {meta.get('built_on')}")
+    else:
+        print(f"KB {KB_PATH}: not built")
+    sug = FA26 / "web" / "suggestions.json"
+    if sug.is_file():
+        s = json.loads(sug.read_text())
+        ok = s.get("snapshot") == dataset.fingerprint()
+        print(f"suggestions: {'match' if ok else 'STALE (' + str(s.get('snapshot')) + ')'}, {s.get('count')} questions, built {s.get('built')}")
+    else:
+        print("suggestions: not built")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pin")
+    p.add_argument("--from", dest="src", type=Path, default=FA26 / "data" / "graph")
+    p.add_argument("--version", type=int, required=True)
+    p.add_argument("--label", required=True)
+    p.add_argument("--force", action="store_true")
+    b = sub.add_parser("build")
+    b.add_argument("--no-suggestions", action="store_true")
+    sub.add_parser("check")
+    a = ap.parse_args()
+    if a.cmd == "pin":
+        pin(a.src, a.version, a.label, a.force)
+    elif a.cmd == "build":
+        build(not a.no_suggestions)
+    else:
+        check()

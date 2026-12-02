@@ -21,6 +21,7 @@ else is stored alongside for filtering, citing and exporting.
 import argparse
 import csv
 import datetime
+import json
 import sqlite3
 from collections import defaultdict
 from pathlib import Path
@@ -126,10 +127,14 @@ def build(graph_dir=GRAPH_DIR, out=KB_PATH):
                    [(r["iati_identifier"], r["title"], r["description"],
                      r["organisations"], r["sectors"],
                      f'{r["country_names"]}; {r["publisher_name"]}') for r in rows])
+    # the pinned dataset's identity, when graph_dir has a manifest (src/dataset.py); the adapter's guard checks it
+    manifest = graph_dir / "manifest.json"
+    snapshot_id = json.loads(manifest.read_text(encoding="utf-8")).get("snapshot_id", "") if manifest.exists() else ""
     db.executemany("INSERT INTO kb_meta VALUES (?, ?)", [
         ("schema_version", SCHEMA_VERSION),
         ("built_on", datetime.date.today().isoformat()),
         ("source", str(graph_dir)),
+        ("snapshot_id", snapshot_id),
         ("activities", str(len(rows))),
     ])
     db.commit()

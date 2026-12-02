@@ -32,7 +32,7 @@ from tools import spans as g1spans
 from tools import world_countries
 
 GATE_REASON = "topic_scope"
-PUBLISHER_NAMES = {"wfp": "WFP", "oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America"}
+PUBLISHER_NAMES = {s: v.get("short", v["label"]) for s, v in PUBLISHERS.items()}      # slug -> short label
 
 
 def norm(text: str) -> str:

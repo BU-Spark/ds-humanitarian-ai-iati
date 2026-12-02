@@ -200,7 +200,7 @@ def main():
     rel_rows = {}
     for k, (f, flt) in SP.REL_COUNTS.items():
         rel_rows[k] = edges.get(flt["edge"], 0) if flt else len(table(f))
-    manifest = json.loads((FA26 / "benchmark" / "manifest.json").read_text())
+    manifest = json.loads((FA26 / "benchmark" / "snapshot" / "manifest.json").read_text())
 
     data = {
         "templates": [{"name": k, "cat": category(src, k), "description": v["description"], "params": v["params"],

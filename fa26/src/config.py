@@ -14,14 +14,17 @@ Scope (per Brent's email, July 2026):
 PUBLISHERS = {
     "oxfamgb": {
         "label": "Oxfam GB",
+        "short": "Oxfam GB",
         "org_ref": "GB-CHC-202918",
     },
     "oxfamus": {
         "label": "Oxfam America",
+        "short": "Oxfam America",
         "org_ref": "US-EIN-237069110",
     },
     "wfp": {
         "label": "World Food Programme",
+        "short": "WFP",
         "org_ref": "XM-DAC-41140",
     },
 }
@@ -157,8 +160,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 RAW_DIR = pathlib.Path(os.environ["IATI_RAW_DIR"]).resolve() if os.environ.get("IATI_RAW_DIR") else ROOT / "data" / "raw"
 GRAPH_DIR = ROOT / "data" / "graph"
 REVIEW_DIR = ROOT / "data" / "review"
-# the one pinned snapshot shared by src/ask.py, src/tools/adapter.py and the KB build
-SNAPSHOT_DIR = ROOT / "benchmark" / "snapshot"
+# the one pinned dataset shared by src/ask.py, src/tools/adapter.py, the web layer, the KB build and the benchmark:
+# IATI_DATASET_DIR (or IATI_GRAPH_DIR), else fa26/benchmark/snapshot; its manifest.json describes it (src/dataset.py)
+from dataset import DATASET_DIR as SNAPSHOT_DIR  # noqa: E402
 # kb_search KB: IATI_KB_PATH (the Docker image sets it), else the default build location
 KB_PATH = pathlib.Path(os.environ["IATI_KB_PATH"]) if os.environ.get("IATI_KB_PATH") else ROOT / "data" / "kb" / "kb.sqlite"
 

@@ -51,20 +51,35 @@ EXAMPLES = ["How many activities does each publisher have?",
             "Which organisations fund activities in Yemen?",
             "List WFP activities that mention school meals in Haiti"]
 
-REPLIES = {
-    "greeting": "Hello. I answer questions about a snapshot of IATI aid data: hunger-related activities of Oxfam GB, "
-                "Oxfam America and WFP in 13 hunger-hotspot countries, with their organisations, countries, sectors, "
-                "budgets and transactions. Every number I give is checked against the source rows. What would you like to know?",
-    "thanks": "You are welcome. Is there anything else you would like to know about the data?",
-    "goodbye": "Goodbye. You can come back and ask a new question at any time.",
-    "help": "I answer questions about a snapshot of IATI aid data: hunger-related activities of Oxfam GB, Oxfam America "
-            "and WFP in 13 hunger-hotspot countries. You can ask for counts, lists and money totals by organisation, "
-            "country, sector, SDG, status or year, and search activity descriptions by keyword. I cannot judge impact or "
-            "outcomes, and I ask back when a question is ambiguous. Which of these would you like to try?",
-    "off_topic": "That is outside what I can help with here. I only answer questions about the IATI aid data in this "
-                 "snapshot (Oxfam GB, Oxfam America and WFP activities in 13 hunger-hotspot countries). Would you like to try one of these?",
-}
+def _scope_words():
+    """'Oxfam GB, Oxfam America and WFP' and '13 hunger-hotspot countries', from the dataset manifest (src/dataset.py)
+    so the greeting never names a scope the data does not have; the fixed words are a fallback for a checkout
+    without a pinned dataset."""
+    try:
+        import dataset
+        return dataset.publishers_phrase(), dataset.countries_phrase()
+    except Exception:
+        return "Oxfam GB, Oxfam America and WFP", "hunger-hotspot countries"
 
+
+def _replies():
+    pubs, where = _scope_words()
+    return {
+        "greeting": f"Hello. I answer questions about a pinned set of IATI aid data: hunger-related activities of {pubs} "
+                    f"in {where}, with their organisations, countries, sectors, budgets and transactions. Every number "
+                    "I give is checked against the source rows. What would you like to know?",
+        "thanks": "You are welcome. Is there anything else you would like to know about the data?",
+        "goodbye": "Goodbye. You can come back and ask a new question at any time.",
+        "help": f"I answer questions about a pinned set of IATI aid data: hunger-related activities of {pubs} in {where}. "
+                "You can ask for counts, lists and money totals by organisation, country, sector, SDG, status or year, "
+                "and search activity descriptions by keyword. I cannot judge impact or outcomes, and I ask back when a "
+                "question is ambiguous. Which of these would you like to try?",
+        "off_topic": "That is outside what I can help with here. I only answer questions about the IATI aid data in this "
+                     f"dataset ({pubs} activities in {where}). Would you like to try one of these?",
+    }
+
+
+REPLIES = _replies()
 
 def norm(text: str) -> str:
     """Lower case, accents removed, apostrophes dropped ("what's" -> "whats"), spaces collapsed."""

@@ -55,7 +55,15 @@ CLARIFY_OPTIONS = {
 }
 
 
-PUBLISHER_NAMES = ("Oxfam GB", "Oxfam America", "WFP")
+def _publisher_names():
+    try:
+        import dataset
+        return tuple(dataset.publisher_names().values())
+    except Exception:
+        return ("Oxfam GB", "Oxfam America", "WFP")
+
+
+PUBLISHER_NAMES = _publisher_names()
 _SCOPE_REASONS = ("organisation_scope", "country_scope")
 
 

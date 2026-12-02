@@ -40,7 +40,8 @@ def export(destination,split='development'):
     if destination.resolve().is_relative_to(ROOT.parent.resolve()):raise ValueError('Export outside benchmark directory')
     manifest=verify_snapshot();qs=[q for q in QUESTIONS if split=='all' or q['split']==split]
     destination.mkdir(parents=True);(destination/'snapshot').mkdir()
-    for name in manifest['files']:shutil.copyfile(ROOT.parent/'snapshot'/name,destination/'snapshot'/name)
+    from common import SNAPSHOT
+    for name in manifest['files']:shutil.copyfile(SNAPSHOT/name,destination/'snapshot'/name)
     save_json(destination/'manifest.json',manifest);save_json(destination/'questions.json',[public(q) for q in qs]);save_json(destination/'submission_template.json',template(qs,manifest['snapshot_id'],split))
     (destination/'README.md').write_text(INSTRUCTIONS+', '.join(reason_codes())+'\n\nRecord latency_ms per question when measured; otherwise leave null. Record cost_usd for the whole run only when measured, otherwise null. No API calls are made by this exporter.\n')
     return destination

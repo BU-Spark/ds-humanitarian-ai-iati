@@ -9,14 +9,16 @@ PATH = Path(__file__).resolve().parent / "suggestions.json"
 _CACHE: list | None = None
 
 
-MANIFEST = Path(__file__).resolve().parents[1] / "benchmark" / "manifest.json"
-
-
 def fingerprint() -> str:
-    import hashlib
+    """The dataset the suggestions must have been checked against (src/dataset.py: first 16 digits of the snapshot id)."""
     try:
-        return hashlib.sha256(MANIFEST.read_bytes()).hexdigest()[:16]
-    except OSError:
+        import sys
+        src = str(Path(__file__).resolve().parents[1] / "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        import dataset
+        return dataset.fingerprint()
+    except Exception:
         return ""
 
 

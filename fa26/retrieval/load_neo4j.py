@@ -234,9 +234,13 @@ def main():
         print(f"\nspot check: top USD incoming-funds providers into {country}")
         print(f"  cypher: {db_top}\n  csv:    {csv_top}\n  {'MATCH' if db_top == csv_top else 'DIFFER'}")
 
+        # the dataset's identity, when the directory is a pinned dataset (src/dataset.py): the engine compares it
+        manifest = Path(graph_dir) / "manifest.json"
+        sid = json.loads(manifest.read_text(encoding="utf-8")).get("snapshot_id") if manifest.exists() else None
         s.run("MERGE (m:LoadMeta {name: 'retrieval-loader'}) SET m.schema = $schema, m.loaded_at = datetime(), "
-              "m.source = $src, m.node_count = $n, m.rel_count = $r",
-              schema=schema.NAME, src=str(graph_dir), n=sum(nodes.values()), r=sum(rels.values())).consume()
+              "m.source = $src, m.node_count = $n, m.rel_count = $r, m.snapshot_id = $sid",
+              schema=schema.NAME, src=str(graph_dir), n=sum(nodes.values()), r=sum(rels.values()), sid=sid).consume()
+        print(f"LoadMeta.snapshot_id = {sid}")
 
 
 if __name__ == "__main__":

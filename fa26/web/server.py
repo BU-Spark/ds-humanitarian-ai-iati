@@ -19,8 +19,9 @@ Endpoints
 Environment (read by src/ask.py from fa26/.env, never logged or returned):
   NEO4J_URI / NEO4J_USERNAME / NEO4J_PASSWORD, model API keys
   IATI_ASK_MODEL   model for "default" (default anthropic/claude-sonnet-4-6)
-  IATI_GRAPH_DIR   CSV folder whose rows the evidence ids refer to; must match the data loaded in Neo4j
-                   (default fa26/benchmark/snapshot)
+  IATI_DATASET_DIR (or IATI_GRAPH_DIR) pinned CSV folder with its manifest.json (src/dataset.py); its rows are the
+                   evidence ids and it must be the data loaded in Neo4j (/api/meta reports the check; default
+                   fa26/benchmark/snapshot)
   IATI_GRAPH_LABEL label shown on the page for that data (default "benchmark snapshot")
   PORT             listen port (default 8080)
   IATI_BASIC_AUTH  optional "user:password"; when set, every route except /api/health asks for it (browser login)
@@ -50,8 +51,9 @@ from views import build_views  # noqa: E402
 from suggest import pick as pick_suggestions  # noqa: E402
 from threads import CHANGE_FILLS, REASON_SLOT, ThreadStore, confirm_offered, confirm_reply, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
 
-GRAPH_DIR = Path(os.environ.get("IATI_GRAPH_DIR") or FA26 / "benchmark" / "snapshot")
-GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL", "benchmark snapshot")
+import dataset  # noqa: E402
+GRAPH_DIR = dataset.DATASET_DIR                       # IATI_DATASET_DIR (or IATI_GRAPH_DIR), else benchmark/snapshot
+GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL") or dataset.read_manifest().get("label") or "pinned dataset"
 DEFAULT_MODEL = os.environ.get("IATI_ASK_MODEL", "anthropic/claude-sonnet-4-6")
 OPEN_MODELS = ("default",)   # the compare view (other models, other routes) is locked
 MAX_QUESTION = 500
@@ -85,6 +87,9 @@ def engine():
         if _engine is None:
             from ask import Engine
             _engine = Engine(model=DEFAULT_MODEL, snapshot_dir=GRAPH_DIR)
+            chk = _engine.dataset_check()
+            if chk.get("ok") is False:
+                print(f"[server] WARNING dataset mismatch: {chk['detail']}", flush=True)
         return _engine
 
 
@@ -118,9 +123,18 @@ def health():
 @app.get("/api/meta")
 def meta():
     from ask import ROUTES
-    rows = sum(1 for _ in (GRAPH_DIR / "nodes_activities.csv").open(encoding="utf-8")) - 1 if (GRAPH_DIR / "nodes_activities.csv").exists() else None
-    return {"dataset": {"label": GRAPH_LABEL, "activities": rows}, "models": list(OPEN_MODELS), "routes": list(ROUTES),
-            "compare": {"locked": True}}
+    try:
+        m = dataset.manifest(GRAPH_DIR)
+        info = {"label": GRAPH_LABEL, "activities": m["files"]["nodes_activities.csv"]["rows"], "snapshot_id": m["snapshot_id"],
+                "pinned_on": m.get("pinned_on"), "version": m.get("version")}
+    except Exception as e:                       # no manifest (an unpinned directory): label and row count only
+        rows = sum(1 for _ in (GRAPH_DIR / "nodes_activities.csv").open(encoding="utf-8")) - 1 if (GRAPH_DIR / "nodes_activities.csv").exists() else None
+        info = {"label": GRAPH_LABEL, "activities": rows, "snapshot_id": None, "manifest_error": type(e).__name__}
+    try:
+        info["graph"] = engine().dataset_check()     # does Neo4j hold this dataset (ok True / False / None when down)
+    except Exception as e:
+        info["graph"] = {"ok": None, "detail": f"engine not available: {type(e).__name__}"}
+    return {"dataset": info, "models": list(OPEN_MODELS), "routes": list(ROUTES), "compare": {"locked": True}}
 
 
 @app.post("/api/ask")

@@ -25,9 +25,12 @@ SCALAR_KEYS = ("count", "total", "date")
 _FILES: set[str] | None = None
 
 
-def manifest_files(manifest: Path = FA26 / "benchmark" / "manifest.json") -> set[str]:
+def manifest_files(manifest: Path | None = None) -> set[str]:
     global _FILES
     if _FILES is None:
+        if manifest is None:
+            from dataset import manifest_path
+            manifest = manifest_path()
         _FILES = set(json.loads(manifest.read_text())["files"])
     return _FILES
 

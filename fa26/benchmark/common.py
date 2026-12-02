@@ -4,8 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 
+import os
+import sys
 ROOT = Path(__file__).resolve().parent
-SNAPSHOT = ROOT / 'snapshot'
+if str(ROOT.parent / 'src') not in sys.path:
+    sys.path.insert(0, str(ROOT.parent / 'src'))
+from dataset import DATASET_DIR as SNAPSHOT, MANIFEST_NAME  # noqa: E402  (fa26/benchmark/snapshot unless IATI_DATASET_DIR)
+MANIFEST = SNAPSHOT / MANIFEST_NAME
 
 
 def load_json(path):
@@ -23,7 +28,7 @@ def digest(path):
 
 
 def verify_snapshot():
-    manifest = load_json(ROOT / 'manifest.json')
+    manifest = load_json(MANIFEST)
     actual = {p.name for p in SNAPSHOT.glob('*.csv')}
     if actual != set(manifest['files']):
         raise ValueError('Snapshot file inventory changed')
