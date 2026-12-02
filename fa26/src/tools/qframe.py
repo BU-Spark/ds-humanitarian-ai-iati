@@ -545,12 +545,15 @@ def _first(fr, kind):
 
 
 def kb_count(query, country=None, publisher=None):
-    """Number of activities kb_search matches for (query, country, publisher), all of them (no limit), or None when the
-    KB is not available. The topic clarify and the list answer use this same count, so their numbers agree."""
+    """Number of activities that mention every part of the query (kb.search.count: each part may match through its
+    synonyms, e.g. 'repas scolaires' for 'school meals') under (country, publisher), or None when the KB is not
+    available. Not len(kb_search hits): search ranks activities matching ANY word, so 'food assistance for assets'
+    would count most of the snapshot. The topic clarify and the list answer use this same count, so their numbers
+    agree."""
     try:
         from tools.adapter import kb_path
-        from kb.search import search
-        return len(search(query, country or None, publisher or None, None, 1_000_000, kb_path()))
+        from kb.search import count
+        return count(query, country or None, publisher or None, None, kb_path())
     except Exception:
         return None
 

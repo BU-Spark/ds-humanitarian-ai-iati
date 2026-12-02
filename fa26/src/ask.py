@@ -355,8 +355,8 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             list_total = None
             if st["tool"] == "kb_search" and res["rows"]:
                 prm = res["params"]       # how many match in all, with the same query and filters (qframe.kb_count)
-                list_total = len(res["rows"]) if len(res["rows"]) < int(prm.get("limit") or 10) else \
-                    (qframe.kb_count(prm.get("query"), prm.get("country"), prm.get("publisher")) or len(res["rows"]))
+                # activities that mention every part of the query; may be fewer than the ranked rows shown (say.py words that)
+                list_total = qframe.kb_count(prm.get("query"), prm.get("country"), prm.get("publisher"))
             return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
                     "error": None if res["rows"] or st.get("value_type") == "decimal" else "tool returned no rows"}
         except ToolClarification as e:
