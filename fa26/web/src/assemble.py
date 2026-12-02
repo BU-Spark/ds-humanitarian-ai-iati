@@ -60,6 +60,13 @@ for a, b in (("from './vendor/", "from '/vendor/"), ("fetch('data.json')", "fetc
     js = js.replace(a, b)
 js = js + "\n" + (HERE / "nav.js").read_text()
 
+# the footer's fallback label (before /api/meta answers) names the pinned dataset from static/data.json
+# (written by build_site.py from the manifest); the hero counters are filled from data.json by base_assemble.py
+import json as _json
+_d = _json.loads((STATIC / "data.json").read_text())
+html = R(html, '<span id="srcLabel">Data: benchmark snapshot, 505 activities</span>',
+         f'<span id="srcLabel">Data: {_d["dataset"]["name"]}, {_d["dataset"]["activities"]:,} activities</span>')
+
 (STATIC / "index.html").write_text(html)
 (STATIC / "app.js").write_text(js)
 print(f"wrote {STATIC / 'index.html'} ({len(html)} bytes) and app.js ({len(js)} bytes)")

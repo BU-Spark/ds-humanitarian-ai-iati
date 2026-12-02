@@ -246,5 +246,5 @@ def test_single_word_synonyms_do_not_match_unrelated_text(snap):
             if n > 0.15 * total:
                 wide.append((m, n))
     allowed = {"women", "children", "household", "families", "farmer", "food", "hunger", "livelihood", "enfants", "femmes",
-               "sanitation", "hygiene"}          # wide because the concept itself is wide (sector names), not a stem collision
+               "sanitation", "hygiene", "infants"}   # wide because the concept itself is wide (sector names), not a stem collision
     assert not [w for w in wide if w[0] not in allowed], (wide, total)

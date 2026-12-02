@@ -215,7 +215,8 @@ def main():
         "manifest": sorted(manifest["files"]) if isinstance(manifest["files"], list) else sorted(manifest["files"]),
         "results": results,
         "examples": examples,
-        "dataset": {"name": "benchmark snapshot", "activities": len(table("nodes_activities.csv"))},
+        "dataset": {"name": manifest.get("label") or "pinned dataset", "activities": len(table("nodes_activities.csv")),
+                    "snapshot_id": manifest.get("snapshot_id"), "version": manifest.get("version"), "pinned_on": manifest.get("pinned_on")},
         "globe": globe(),
         "expected_counts": {"nodes": sum(len(table(v)) for v in SP.NODE_COUNTS.values()),
                             "relationships": sum(rel_rows.values()) - len(table("rel_participates.csv"))

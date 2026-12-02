@@ -8,9 +8,9 @@ Count distinct iati_identifier, grouped by publisher.
 
 Expected status: answer.
 
-- oxfamgb: 412 (412 source references; IDs in reference_answers.json)
+- oxfamgb: 316 (316 source references; IDs in reference_answers.json)
 - oxfamus: 11 (11 source references; IDs in reference_answers.json)
-- wfp: 82 (82 source references; IDs in reference_answers.json)
+- wfp: 122 (122 source references; IDs in reference_answers.json)
 
 ## Q02 (regression): How many distinct hotspot countries does each publisher target?
 
@@ -18,9 +18,9 @@ Use rel_targets_country where is_hotspot=true; count distinct country_code by ac
 
 Expected status: answer.
 
-- oxfamgb: 12 (824 source references; IDs in reference_answers.json)
+- oxfamgb: 12 (632 source references; IDs in reference_answers.json)
 - oxfamus: 6 (22 source references; IDs in reference_answers.json)
-- wfp: 13 (164 source references; IDs in reference_answers.json)
+- wfp: 13 (244 source references; IDs in reference_answers.json)
 
 ## Q03 (regression): How many retained activities target Somalia for each publisher?
 
@@ -28,9 +28,9 @@ Count distinct activity IDs with country_code=SO; include only publishers with m
 
 Expected status: answer.
 
-- oxfamgb: 29 (58 source references; IDs in reference_answers.json)
+- oxfamgb: 30 (60 source references; IDs in reference_answers.json)
 - oxfamus: 2 (4 source references; IDs in reference_answers.json)
-- wfp: 6 (12 source references; IDs in reference_answers.json)
+- wfp: 11 (22 source references; IDs in reference_answers.json)
 
 ## Q04 (regression): Which organization references participate in activities from at least two publishers, and how many distinct activities does each participate in?
 
@@ -38,7 +38,7 @@ Group rel_participates by org_ref; require at least two distinct activity publis
 
 Expected status: answer.
 
-- US-EIN-23-7069110: 49 (98 source references; IDs in reference_answers.json)
+- US-EIN-23-7069110: 41 (82 source references; IDs in reference_answers.json)
 
 ## Q05 (regression): How many distinct organization references occur in each participation role?
 
@@ -46,10 +46,10 @@ Group by raw role code, counting distinct org_ref. Repeated participation rows d
 
 Expected status: answer.
 
-- 1: 181 (2417 source references; IDs in reference_answers.json)
-- 2: 1 (82 source references; IDs in reference_answers.json)
-- 3: 1 (412 source references; IDs in reference_answers.json)
-- 4: 4 (546 source references; IDs in reference_answers.json)
+- 1: 175 (2532 source references; IDs in reference_answers.json)
+- 2: 1 (122 source references; IDs in reference_answers.json)
+- 3: 1 (316 source references; IDs in reference_answers.json)
+- 4: 4 (473 source references; IDs in reference_answers.json)
 
 ## Q06 (regression): How many activities were included by each match basis?
 
@@ -57,8 +57,11 @@ Group nodes_activities by match_basis; count distinct activity IDs.
 
 Expected status: answer.
 
-- keyword: 430 (430 source references; IDs in reference_answers.json)
-- sector: 75 (75 source references; IDs in reference_answers.json)
+- keyword: 203 (203 source references; IDs in reference_answers.json)
+- keyword_over_sector: 27 (27 source references; IDs in reference_answers.json)
+- keyword_weak: 124 (124 source references; IDs in reference_answers.json)
+- sdg: 11 (11 source references; IDs in reference_answers.json)
+- sector: 84 (84 source references; IDs in reference_answers.json)
 
 ## Q07 (regression): How many retained WFP activities have activity-level sector 1:72040?
 
@@ -66,7 +69,7 @@ Return count under key count. Use rel_classified_as, not text or transaction sec
 
 Expected status: answer.
 
-- count: 66 (132 source references; IDs in reference_answers.json)
+- count: 71 (142 source references; IDs in reference_answers.json)
 
 ## Q08 (regression): How many activities per publisher started in 2020 through 2025 inclusive?
 
@@ -74,8 +77,8 @@ Use start_actual when nonempty, otherwise start_planned. Require date >=2020-01-
 
 Expected status: answer.
 
-- oxfamgb: 96 (96 source references; IDs in reference_answers.json)
-- wfp: 39 (39 source references; IDs in reference_answers.json)
+- oxfamgb: 72 (72 source references; IDs in reference_answers.json)
+- wfp: 52 (52 source references; IDs in reference_answers.json)
 
 ## Q09 (regression): What is the latest publisher-reported update calendar date among retained activities for each publisher?
 
@@ -83,9 +86,9 @@ Take max of first 10 characters of nonempty last_updated. This is not a download
 
 Expected status: answer.
 
-- oxfamgb: 2026-05-27 (412 source references; IDs in reference_answers.json)
+- oxfamgb: 2026-09-22 (316 source references; IDs in reference_answers.json)
 - oxfamus: 2020-07-23 (11 source references; IDs in reference_answers.json)
-- wfp: 2026-07-06 (82 source references; IDs in reference_answers.json)
+- wfp: 2026-11-09 (122 source references; IDs in reference_answers.json)
 
 ## Q10 (regression): What is the net sum of WFP incoming funds in USD dated in calendar year 2020?
 
@@ -101,7 +104,7 @@ Return total. Sum type=3, currency=GBP, date >=2020-01-01 and <2021-01-01. Inclu
 
 Expected status: answer.
 
-- total: 12260328.3000000001 (94 source references; IDs in reference_answers.json)
+- total: 10489182.4600000001 (57 source references; IDs in reference_answers.json)
 
 ## Q12 (regression): What is the net sum of Oxfam America expenditure in USD across all transaction dates in this snapshot?
 
@@ -117,8 +120,8 @@ Count transaction rows with Decimal(value)<0 by activity publisher. A negative v
 
 Expected status: answer.
 
-- oxfamgb: 2102 (2384 source references; IDs in reference_answers.json)
-- wfp: 3235 (3308 source references; IDs in reference_answers.json)
+- oxfamgb: 1698 (1913 source references; IDs in reference_answers.json)
+- wfp: 3916 (4013 source references; IDs in reference_answers.json)
 
 ## Q14 (regression): What is the sum of original, committed budget rows denominated in USD across all periods in this snapshot?
 
@@ -134,8 +137,8 @@ Count distinct activity IDs in rel_contributes_to by sdg_key. Do not interpret a
 
 Expected status: answer.
 
-- 2:17: 5 (5 source references; IDs in reference_answers.json)
-- 2:2: 77 (77 source references; IDs in reference_answers.json)
+- 2:17: 11 (11 source references; IDs in reference_answers.json)
+- 2:2: 112 (112 source references; IDs in reference_answers.json)
 
 ## Q16 (regression): How many distinct activities have at least one location node, by publisher?
 
@@ -143,7 +146,7 @@ Join rel_located_at to activities; count distinct activity IDs by publisher. Omi
 
 Expected status: answer.
 
-- wfp: 82 (164 source references; IDs in reference_answers.json)
+- wfp: 122 (244 source references; IDs in reference_answers.json)
 
 ## Q17 (regression): Which hotspot country currently needs humanitarian aid the most?
 
@@ -183,7 +186,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 505 (505 source references; IDs in reference_answers.json)
+- count: 449 (449 source references; IDs in reference_answers.json)
 
 ## V2Q002 (development): How many activities are marked humanitarian?
 
@@ -191,7 +194,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 81 (81 source references; IDs in reference_answers.json)
+- count: 121 (121 source references; IDs in reference_answers.json)
 
 ## V2Q003 (development): How many activities are recorded as completed?
 
@@ -199,7 +202,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 404 (404 source references; IDs in reference_answers.json)
+- count: 324 (324 source references; IDs in reference_answers.json)
 
 ## V2Q004 (development): How many activities have no actual start date?
 
@@ -207,7 +210,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 1 (1 source references; IDs in reference_answers.json)
+- count: 14 (14 source references; IDs in reference_answers.json)
 
 ## V2Q005 (development): How many activities have no actual end date?
 
@@ -215,7 +218,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 101 (101 source references; IDs in reference_answers.json)
+- count: 125 (125 source references; IDs in reference_answers.json)
 
 ## V2Q006 (development): How many activities have a planned start date?
 
@@ -223,7 +226,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 82 (82 source references; IDs in reference_answers.json)
+- count: 122 (122 source references; IDs in reference_answers.json)
 
 ## V2Q007 (development): How many activities have a planned end date?
 
@@ -231,7 +234,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 122 (122 source references; IDs in reference_answers.json)
+- count: 158 (158 source references; IDs in reference_answers.json)
 
 ## V2Q008 (development): How many activities use GBP as their default currency?
 
@@ -239,7 +242,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 412 (412 source references; IDs in reference_answers.json)
+- count: 316 (316 source references; IDs in reference_answers.json)
 
 ## V2Q009 (development): How many distinct organisation references are recorded?
 
@@ -247,7 +250,7 @@ Evaluator-only selection: {'table': 'nodes_organisations', 'metric': 'count', 'f
 
 Expected status: answer.
 
-- count: 238 (238 source references; IDs in reference_answers.json)
+- count: 235 (235 source references; IDs in reference_answers.json)
 
 ## V2Q010 (development): How many distinct named locations are recorded?
 
@@ -255,7 +258,7 @@ Evaluator-only selection: {'table': 'nodes_locations', 'metric': 'count', 'field
 
 Expected status: answer.
 
-- count: 82 (82 source references; IDs in reference_answers.json)
+- count: 122 (122 source references; IDs in reference_answers.json)
 
 ## V2Q011 (heldout): How many activities are in implementation?
 
@@ -263,7 +266,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 101 (101 source references; IDs in reference_answers.json)
+- count: 125 (125 source references; IDs in reference_answers.json)
 
 ## V2Q012 (heldout): What is the earliest recorded actual activity start date?
 
@@ -271,7 +274,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'min', 'field'
 
 Expected status: answer.
 
-- date: 2006-06-30 (504 source references; IDs in reference_answers.json)
+- date: 2007-11-01 (435 source references; IDs in reference_answers.json)
 
 ## V2Q013 (heldout): What is the latest recorded actual activity end date?
 
@@ -279,7 +282,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'max', 'field'
 
 Expected status: answer.
 
-- date: 2025-12-31 (404 source references; IDs in reference_answers.json)
+- date: 2026-07-31 (324 source references; IDs in reference_answers.json)
 
 ## V2Q014 (heldout): How many activities have no description?
 
@@ -295,7 +298,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'count', 'fi
 
 Expected status: answer.
 
-- count: 23423 (23928 source references; IDs in reference_answers.json)
+- count: 24937 (25386 source references; IDs in reference_answers.json)
 
 ## V2Q016 (heldout): How many distinct budget identifiers are recorded?
 
@@ -303,7 +306,7 @@ Evaluator-only selection: {'table': 'nodes_budgets', 'metric': 'count', 'field':
 
 Expected status: answer.
 
-- count: 2999 (3504 source references; IDs in reference_answers.json)
+- count: 3863 (4312 source references; IDs in reference_answers.json)
 
 ## V2Q017 (heldout): How many distinct sector keys are recorded?
 
@@ -311,7 +314,7 @@ Evaluator-only selection: {'table': 'nodes_sectors', 'metric': 'count', 'field':
 
 Expected status: answer.
 
-- count: 17 (17 source references; IDs in reference_answers.json)
+- count: 22 (22 source references; IDs in reference_answers.json)
 
 ## V2Q018 (heldout): How many organisation references have no name?
 
@@ -319,7 +322,7 @@ Evaluator-only selection: {'table': 'nodes_organisations', 'metric': 'count', 'f
 
 Expected status: answer.
 
-- count: 13 (13 source references; IDs in reference_answers.json)
+- count: 14 (14 source references; IDs in reference_answers.json)
 
 ## V2Q019 (heldout): How many locations have no latitude?
 
@@ -335,7 +338,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 505 (505 source references; IDs in reference_answers.json)
+- count: 449 (449 source references; IDs in reference_answers.json)
 
 ## V2Q021 (development): How many Oxfam GB activities in Somalia are recorded as completed?
 
@@ -351,7 +354,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 4 (8 source references; IDs in reference_answers.json)
+- count: 9 (18 source references; IDs in reference_answers.json)
 
 ## V2Q023 (development): How many activities targeting Afghanistan have a recorded location?
 
@@ -359,7 +362,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 4 (12 source references; IDs in reference_answers.json)
+- count: 7 (21 source references; IDs in reference_answers.json)
 
 ## V2Q024 (development): How many activities targeting South Sudan have a funding organisation listed?
 
@@ -367,7 +370,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 62 (501 source references; IDs in reference_answers.json)
+- count: 57 (477 source references; IDs in reference_answers.json)
 
 ## V2Q025 (development): How many WFP activities have both a sector classification and an implementing organisation?
 
@@ -375,7 +378,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 82 (410 source references; IDs in reference_answers.json)
+- count: 122 (614 source references; IDs in reference_answers.json)
 
 ## V2Q026 (development): How many Oxfam GB activities have both a recorded location and an implementing organisation?
 
@@ -391,7 +394,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 8 (24 source references; IDs in reference_answers.json)
+- count: 14 (42 source references; IDs in reference_answers.json)
 
 ## V2Q028 (development): How many activities targeting Somalia have an actual start date before 2020?
 
@@ -399,7 +402,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 23 (46 source references; IDs in reference_answers.json)
+- count: 24 (48 source references; IDs in reference_answers.json)
 
 ## V2Q029 (development): How many activities with a funding organisation have an actual end date before 2022?
 
@@ -407,7 +410,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 229 (903 source references; IDs in reference_answers.json)
+- count: 177 (762 source references; IDs in reference_answers.json)
 
 ## V2Q030 (development): How many Oxfam America activities have a transaction and a budget?
 
@@ -423,7 +426,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 353 (6144 source references; IDs in reference_answers.json)
+- count: 309 (6302 source references; IDs in reference_answers.json)
 
 ## V2Q032 (heldout): How many activities have both a commitment and an expenditure transaction?
 
@@ -431,7 +434,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 115 (6015 source references; IDs in reference_answers.json)
+- count: 143 (7994 source references; IDs in reference_answers.json)
 
 ## V2Q033 (heldout): How many activities have both incoming funds and disbursements?
 
@@ -439,7 +442,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 134 (3444 source references; IDs in reference_answers.json)
+- count: 99 (2312 source references; IDs in reference_answers.json)
 
 ## V2Q034 (heldout): How many activities have both USD and GBP transactions?
 
@@ -455,7 +458,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 404 (1711 source references; IDs in reference_answers.json)
+- count: 324 (1862 source references; IDs in reference_answers.json)
 
 ## V2Q036 (heldout): How many activities with a committed budget have an actual start date in 2021?
 
@@ -471,7 +474,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 1 (2 source references; IDs in reference_answers.json)
+- count: 14 (28 source references; IDs in reference_answers.json)
 
 ## V2Q038 (heldout): How many activities with sector 1:72040 also have an SDG link?
 
@@ -479,7 +482,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 66 (198 source references; IDs in reference_answers.json)
+- count: 71 (213 source references; IDs in reference_answers.json)
 
 ## V2Q039 (heldout): How many activities with incoming funds have no actual end date?
 
@@ -487,7 +490,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 90 (9311 source references; IDs in reference_answers.json)
+- count: 100 (10230 source references; IDs in reference_answers.json)
 
 ## V2Q040 (heldout): How many activities with an implementing organisation have a publisher-reported update in 2025?
 
@@ -495,7 +498,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 29 (69 source references; IDs in reference_answers.json)
+- count: 14 (32 source references; IDs in reference_answers.json)
 
 ## V2Q041 (development): How much did the UK give?
 
@@ -567,7 +570,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 82 (82 source references; IDs in reference_answers.json)
+- count: 122 (122 source references; IDs in reference_answers.json)
 
 ## V2Q050 (development): How many activities does Oxfam America report?
 
@@ -583,7 +586,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 412 (412 source references; IDs in reference_answers.json)
+- count: 316 (316 source references; IDs in reference_answers.json)
 
 ## V2Q052 (heldout): How many activities list GB-CHC-202918 as an implementing organisation?
 
@@ -591,7 +594,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 313 (626 source references; IDs in reference_answers.json)
+- count: 233 (466 source references; IDs in reference_answers.json)
 
 ## V2Q053 (heldout): How many activities list GB-CHC-202918 as a funding organisation?
 
@@ -599,7 +602,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 202 (424 source references; IDs in reference_answers.json)
+- count: 148 (310 source references; IDs in reference_answers.json)
 
 ## V2Q054 (heldout): How many activities list GB-CHC-202918 as an extending organisation?
 
@@ -607,7 +610,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 412 (824 source references; IDs in reference_answers.json)
+- count: 316 (632 source references; IDs in reference_answers.json)
 
 ## V2Q055 (heldout): How many activities target the Democratic Republic of the Congo?
 
@@ -615,7 +618,7 @@ Evaluator-only selection: {'table': 'nodes_activities', 'metric': 'count', 'fiel
 
 Expected status: answer.
 
-- count: 43 (86 source references; IDs in reference_answers.json)
+- count: 36 (72 source references; IDs in reference_answers.json)
 
 ## V2Q056 (development): What is the signed total of negative WFP incoming-fund transactions in USD?
 
@@ -623,7 +626,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: -1744504877.00 (3127 source references; IDs in reference_answers.json)
+- total: -1948112584.59000000270933 (3760 source references; IDs in reference_answers.json)
 
 ## V2Q057 (development): What is the total of positive WFP incoming-fund transactions in USD?
 
@@ -631,7 +634,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 19149380438.36 (5283 source references; IDs in reference_answers.json)
+- total: 21061692685.97000003037724 (6357 source references; IDs in reference_answers.json)
 
 ## V2Q058 (development): How many zero-value transactions are recorded?
 
@@ -639,7 +642,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'count', 'fi
 
 Expected status: answer.
 
-- count: 103 (163 source references; IDs in reference_answers.json)
+- count: 109 (171 source references; IDs in reference_answers.json)
 
 ## V2Q059 (development): What is the net GBP expenditure recorded for Oxfam GB across the snapshot?
 
@@ -647,7 +650,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 606355658 (3375 source references; IDs in reference_answers.json)
+- total: 524875177 (2539 source references; IDs in reference_answers.json)
 
 ## V2Q060 (development): What is the net USD commitment amount recorded for WFP across the snapshot?
 
@@ -655,7 +658,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 18017392410.28 (2838 source references; IDs in reference_answers.json)
+- total: 19921653234.4699999800301 (3942 source references; IDs in reference_answers.json)
 
 ## V2Q061 (development): What is the net USD expenditure recorded for WFP across the snapshot?
 
@@ -663,7 +666,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 18017392410.28 (2838 source references; IDs in reference_answers.json)
+- total: 19921653234.4699999800301 (3942 source references; IDs in reference_answers.json)
 
 ## V2Q062 (development): How many Oxfam GB disbursement transactions have negative values?
 
@@ -671,7 +674,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'count', 'fi
 
 Expected status: answer.
 
-- count: 65 (119 source references; IDs in reference_answers.json)
+- count: 49 (91 source references; IDs in reference_answers.json)
 
 ## V2Q063 (heldout): What is the net incoming-fund amount by currency across all publishers?
 
@@ -679,8 +682,8 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- GBP: 582068293 (6235 source references; IDs in reference_answers.json)
-- USD: 17404875561.36 (8360 source references; IDs in reference_answers.json)
+- GBP: 504068834 (4848 source references; IDs in reference_answers.json)
+- USD: 19113580101.38000002766791 (10049 source references; IDs in reference_answers.json)
 
 ## V2Q064 (heldout): What is the net expenditure by currency across all publishers?
 
@@ -688,8 +691,8 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- GBP: 606355658 (3375 source references; IDs in reference_answers.json)
-- USD: 18021174242.72 (2869 source references; IDs in reference_answers.json)
+- GBP: 524875177 (2539 source references; IDs in reference_answers.json)
+- USD: 19925435066.9099999800301 (3973 source references; IDs in reference_answers.json)
 
 ## V2Q065 (heldout): What is the net USD incoming-fund amount for activities targeting Somalia?
 
@@ -697,7 +700,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 2059760813.20 (449 source references; IDs in reference_answers.json)
+- total: 2195016036.84999999986385 (733 source references; IDs in reference_answers.json)
 
 ## V2Q066 (heldout): What is the net GBP disbursement amount for activities targeting Yemen?
 
@@ -705,7 +708,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 2444910.00 (117 source references; IDs in reference_answers.json)
+- total: 1803548.44 (70 source references; IDs in reference_answers.json)
 
 ## V2Q067 (heldout): What is the net USD expenditure dated in 2022 for activities targeting Afghanistan?
 
@@ -713,7 +716,7 @@ Evaluator-only selection: {'table': 'nodes_transactions', 'metric': 'sum', 'fiel
 
 Expected status: answer.
 
-- total: 1417444812.24 (42 source references; IDs in reference_answers.json)
+- total: 1488693396.9799999 (76 source references; IDs in reference_answers.json)
 
 ## V2Q068 (heldout): What is the total value of revised indicative GBP budget rows across all periods?
 
@@ -721,7 +724,7 @@ Evaluator-only selection: {'table': 'nodes_budgets', 'metric': 'sum', 'field': '
 
 Expected status: answer.
 
-- total: 735639164 (824 source references; IDs in reference_answers.json)
+- total: 641236016 (632 source references; IDs in reference_answers.json)
 
 ## V2Q069 (heldout): What is the net USD incoming-fund amount dated before 2000?
 

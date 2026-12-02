@@ -22,7 +22,7 @@ def load_bundle(path, snapshot_id):
             raise ValueError('Invalid snapshot filename')
         if hashlib.sha256((root/'snapshot'/name).read_bytes()).hexdigest() != record['sha256']:
             raise ValueError('Bundle data hash mismatch')
-    if template.get('benchmark_id') != 'iati-v2-100-2026-10-29':
+    if template.get('benchmark_id') != 'iati-v3-100-2026-12-02':
         raise ValueError('Unsupported benchmark version')
     if template.get('split') not in ('regression','development','heldout','all'):
         raise ValueError('Invalid split')

@@ -9,7 +9,7 @@ from common import read_tables,verify_snapshot
 from reference import calculate as legacy_python
 from sql_baseline import calculate as legacy_sql
 from catalog_v2 import QUESTIONS
-BENCHMARK_ID='iati-v2-100-2026-10-29'
+BENCHMARK_ID='iati-v3-100-2026-12-02'   # v2 questions, re-pinned to dataset version 3 (answers recomputed)
 
 def match(row,filters):
     for name,want in filters.items():

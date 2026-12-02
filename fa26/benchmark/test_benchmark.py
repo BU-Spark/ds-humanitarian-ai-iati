@@ -29,12 +29,18 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_known_counts_and_money_independent_decimal_loop(self):
         facts={a['id']:a['facts'] for a in self.ref['answers']}
-        self.assertEqual({k:v['value'] for k,v in facts['Q01'].items()},{'oxfamgb':'412','oxfamus':'11','wfp':'82'})
-        t=read_tables();ids={r['iati_identifier'] for r in t['nodes_activities'] if r['publisher']=='oxfamgb'}
+        t=read_tables()
+        from collections import Counter
+        per_pub=Counter(r['publisher'] for r in t['nodes_activities'])      # Q01 recomputed from the dataset, not stored
+        self.assertEqual({k:int(v['value']) for k,v in facts['Q01'].items()},dict(per_pub))
+        ids={r['iati_identifier'] for r in t['nodes_activities'] if r['publisher']=='oxfamgb'}
         values=[Decimal(r['value']) for r in t['nodes_transactions'] if r['iati_identifier'] in ids and r['type']=='3' and r['currency']=='GBP' and r['date'].startswith('2020-')]
         self.assertTrue(values)
         self.assertEqual(Decimal(facts['Q11']['total']['value']),sum(values))
-        self.assertEqual({k:v['value'] for k,v in facts['Q13'].items()},{'oxfamgb':'2102','wfp':'3235'})
+        pub={r['iati_identifier']:r['publisher'] for r in t['nodes_activities']}
+        neg=Counter(pub[r['iati_identifier']] for r in t['nodes_transactions'] if Decimal(r['value'])<0)
+        self.assertEqual({k:int(v['value']) for k,v in facts['Q13'].items()},dict(neg))
+        self.assertTrue(neg)
 
     def test_precision_and_numeric_attack_values(self):
         self.assertTrue(equal_value('100.01','100','decimal'))

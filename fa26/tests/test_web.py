@@ -73,7 +73,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(m["routes"], ["auto"])
         self.assertEqual(m["models"], ["default"])
         self.assertTrue(m["compare"]["locked"])
-        self.assertEqual(m["dataset"]["activities"], 505)
+        import dataset
+        self.assertEqual(m["dataset"]["activities"], dataset.manifest(SNAP)["files"]["nodes_activities.csv"]["rows"])
+        self.assertEqual(m["dataset"]["snapshot_id"], dataset.snapshot_id(SNAP))
 
     def test_basic_auth_when_configured(self):
         import base64
@@ -260,23 +262,32 @@ class TopicKbEndToEndTests(unittest.TestCase):
     def kb_plan(**args):
         return json.dumps({"status": "answer", "tool": "kb_search", "args": args, "explanation": "x"})
 
+    def kb_count(self, query, country=None, publisher=None):
+        """The dataset's own count (kb.search.count), so the assertions hold for any pinned dataset."""
+        from kb.search import count
+        return count(query, country, publisher, None, self.kb)
+
     def test_many_hits_option_click_shows_n_of_m(self):
         c = self.thread([self.kb_plan(query="cash", country="SO")])
         r = c.post("/api/ask", json={"question": "How many cash projects target Somalia?"}).json()
-        self.assertIn("finds 15 activities that mention it in Somalia", r["answer"]["explanation"])
+        n = self.kb_count("cash", "SO")
+        self.assertGreater(n, 10)                                     # more than one page, so the list is cut
+        self.assertIn(f"finds {n} activities that mention it in Somalia", r["answer"]["explanation"])
         self.assertEqual(r["thread"]["options"][0], "List activities that mention cash in Somalia")
         r2 = c.post("/api/ask", json={"question": r["thread"]["options"][0], "thread_id": r["thread"]["id"]}).json()
         a = r2["answer"]
-        self.assertEqual((a["status"], len(a["facts"]), a["list_total"]), ("answer", 10, 15))
+        self.assertEqual((a["status"], len(a["facts"]), a["list_total"]), ("answer", 10, n))
         self.assertEqual(a["understood_as"], "Keyword search for 'cash': in Somalia")
 
     def test_publisher_in_option_when_count_used_it(self):
         c = self.thread([self.kb_plan(query="cash", country="SO", publisher="wfp")])
         r = c.post("/api/ask", json={"question": "How many cash projects does WFP run in Somalia?"}).json()
-        self.assertIn("finds 2 WFP activities that mention it in Somalia", r["answer"]["explanation"])
+        n = self.kb_count("cash", "SO", "wfp")
+        self.assertTrue(1 < n <= 10)
+        self.assertIn(f"finds {n} WFP activities that mention it in Somalia", r["answer"]["explanation"])
         self.assertEqual(r["thread"]["options"][0], "List WFP activities that mention cash in Somalia")
         a = c.post("/api/ask", json={"question": r["thread"]["options"][0], "thread_id": r["thread"]["id"]}).json()["answer"]
-        self.assertEqual((len(a["facts"]), a["list_total"]), (2, 2))
+        self.assertEqual((len(a["facts"]), a["list_total"]), (n, n))
         self.assertEqual(a["understood_as"], "Keyword search for 'cash': in Somalia, by WFP")
 
     def test_singular(self):
