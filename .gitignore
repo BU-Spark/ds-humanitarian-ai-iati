@@ -11,6 +11,11 @@ venv/
 
 # Temporary files
 *.tmp
-# Live updates (state, logs, archived raw versions)
+.DS_Store
+
+# Scheduled refresh: snapshot store (version history of publisher XML;
+# back it up, don't commit it), updater state/logs/failed builds, and the
+# pre-snapshot archive folder from the old live-updates branch.
+**/data/snapshots/
 **/data/live_updates/
 **/data/raw_archive/

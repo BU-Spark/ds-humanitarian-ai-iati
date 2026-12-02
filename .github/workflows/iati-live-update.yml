@@ -1,13 +1,29 @@
-# Weekly IATI live update. Runs Mondays 06:00 UTC (and on demand from the
-# Actions tab). data/raw and the updater's state are cached between runs so
-# only changed files are re-downloaded; the rebuilt graph CSVs are uploaded
-# as a build artifact for review.
+# Scheduled IATI refresh (live updates + verified snapshot store).
+#
+# Runs DAILY; live_updates.py only does real work when the last successful
+# refresh is 7+ days old (or a previous attempt failed), so a failed run is
+# retried the next day instead of a week later.
+#
+# The snapshot store, updater state and data/raw are carried between runs
+# with actions/cache. That cache is a convenience, NOT a backup: GitHub
+# evicts entries unused for 7 days and caps total size at 10 GB. The run
+# manifests are uploaded as artifacts every run; keep the authoritative
+# store somewhere durable (see fa26/docs/refresh.md).
 name: IATI live update
 
 on:
   schedule:
-    - cron: "0 6 * * 1"        # weekly; change to "0 6 1,15 * *" for ~biweekly
+    - cron: "17 6 * * *"       # daily 06:17 UTC; the 7-day interval gates real work
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Refresh now even if not due"
+        type: boolean
+        default: false
+
+concurrency:
+  group: iati-live-update
+  cancel-in-progress: false
 
 jobs:
   update:
@@ -20,21 +36,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Restore raw data + updater state
+      - name: Restore snapshot store + updater state
         uses: actions/cache@v4
         with:
           path: |
-            fa26/data/raw
+            fa26/data/snapshots
             fa26/data/live_updates
-          key: iati-raw-${{ github.run_id }}
-          restore-keys: iati-raw-
-      - name: Run live update
-        run: python src/live_updates.py --force --sync --no-archive
-      - name: Upload graph CSVs and update log
+            fa26/data/raw
+          key: iati-refresh-${{ github.run_id }}
+          restore-keys: iati-refresh-
+      - name: Run tests
+        run: pip install pytest && python -m pytest -q
+      - name: Refresh
+        run: python src/live_updates.py --sync ${{ inputs.force && '--force' || '' }}
+      - name: Status
+        if: always()
+        run: python src/live_updates.py --status
+      - name: Upload graph CSVs, manifests and logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iati-graph-${{ github.run_number }}
+          name: iati-refresh-${{ github.run_number }}
+          if-no-files-found: ignore
           path: |
             fa26/data/graph/
+            fa26/data/snapshots/runs/
+            fa26/data/snapshots/latest.json
+            fa26/data/live_updates/state.json
             fa26/data/live_updates/update_log.jsonl
             fa26/data/live_updates/live_updates.log

@@ -152,9 +152,23 @@ REVIEW_NEAR_MISS_TERMS = [
 # Paths
 # ---------------------------------------------------------------------------
 import pathlib
+import os
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RAW_DIR = ROOT / "data" / "raw"
-GRAPH_DIR = ROOT / "data" / "graph"
+
+
+def _env_path(name, default):
+    """Optional path override. The scheduled refresh (live_updates.py) uses
+    these to run parse -> resolve against a verified snapshot export and
+    write into a staging directory, so a failed rebuild never touches the
+    real outputs. Leave them unset for normal manual runs."""
+    value = os.environ.get(name)
+    return pathlib.Path(value).resolve() if value else default
+
+
+RAW_DIR = _env_path("IATI_RAW_DIR", ROOT / "data" / "raw")
+GRAPH_DIR = _env_path("IATI_GRAPH_DIR", ROOT / "data" / "graph")
 REVIEW_DIR = ROOT / "data" / "review"
+REVIEW_QUEUE = _env_path("IATI_REVIEW_QUEUE", REVIEW_DIR / "hunger_review_queue.csv")
+REVIEW_DECISIONS = _env_path("IATI_REVIEW_DECISIONS", REVIEW_DIR / "hunger_review_decisions.csv")
 
 REGISTRY_API = "https://iatiregistry.org/api/3/action"
