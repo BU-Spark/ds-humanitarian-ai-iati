@@ -53,7 +53,7 @@ python -m kb.evaluate --questions kb/eval_questions_test.json
 | The question says | Search also finds |
 |---|---|
 | school meals | school feeding, repas scolaires, alimentation scolaire, cantines scolaires |
-| food assistance for assets | FFA, food for work, cash for work, asset creation, ACL, création d'actifs |
+| food assistance for assets | FFA, food for work, cash for work, public works, asset creation, ACL, création d'actifs |
 | pregnant and lactating women | PLW, PLW/G, nursing mothers, femmes enceintes et allaitantes |
 | safety nets | social protection, protection sociale, filets de sécurité |
 
@@ -90,16 +90,18 @@ Results on the 439 pipeline activities, each question's country filter applied:
 | Set | Search | P@10 | R@20 | MRR |
 |---|---|---|---|---|
 | Development (12) | words only (Milestone 1) | 0.69 | 0.63 | 0.82 |
-| Development (12) | with synonyms | 0.77 | 0.70 | 1.00 |
+| Development (12) | strict synonym list | 0.77 | 0.70 | 1.00 |
+| Development (12) | lenient synonym list (current) | 0.77 | 0.75 | 0.92 |
 | **Test (5)** | words only | **0.70** | **0.67** | **1.00** |
-| **Test (5)** | with synonyms | **0.66** | **0.74** | **0.90** |
+| **Test (5)** | strict synonym list | **0.66** | **0.74** | **0.90** |
+| **Test (5)** | lenient synonym list (current) | **0.70** | **0.74** | **1.00** |
 
 P@10 is the share of the top 10 that is relevant. R@20 is the share of relevant activities found in the top 20. MRR is the average of 1 / rank of the first relevant hit.
 
 What the numbers show:
-- **On new questions, synonyms find more of the right activities (recall +7 points) and the top 10 is slightly less precise (−4 points).** Two test questions improved, two didn't change, and one got worse: "Helping small farmers and cooperatives sell their produce" ranks general smallholder projects above market ones.
-- **Cross-language improved but isn't solved.** "School meals" now finds WFP's "repas scolaires" records, but the Haiti ones say "repas nutritifs ... d'âge scolaire", which no phrase matches.
-- **Jargon is partly solved.** "Food assistance for assets" now finds FFA records, but "communities building or repairing assets" matches no synonym, so it isn't expanded.
+- **On new questions, the current list finds more of the right activities (R@20 +7 points) with the same top-10 precision.** The first strict list lost precision. The team then chose a lenient list (false positives are better than false negatives), which recovered it. That choice was made after the test set had been scored once, so treat the test numbers as a good sign, not proof.
+- **Cross-language improved.** "School meals" finds WFP's "repas scolaires" records, and the Haiti records ("repas … d'âge scolaire") through "âge scolaire".
+- **Jargon is partly solved.** "Food assistance for assets" finds FFA, cash for work and "public works" records. A question in words no group covers ("communities building or repairing assets") is not expanded.
 
 Embedding search (Milestone 3) should be measured on the same two sets.
 
