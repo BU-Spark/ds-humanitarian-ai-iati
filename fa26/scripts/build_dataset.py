@@ -47,7 +47,7 @@ def pin(src: Path, version: int, label: str, force: bool) -> dict:
     for p in csvs:
         shutil.copyfile(p, out / p.name)
     try:
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=FA26, text=True).strip()
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=FA26, text=True, stderr=subprocess.DEVNULL).strip()
     except Exception:
         commit = None
     m = dataset.write_manifest(out, version=version, label=label, source_commit=commit,
@@ -74,6 +74,8 @@ def build(suggestions: bool) -> None:
 
 
 def check() -> None:
+    """Exit status 1 when the KB or the suggestions were built from another dataset (a deploy gate)."""
+    stale = []
     m = dataset.verify()
     d = m.get("dataset") or dataset.describe()
     print(f"dataset {dataset.DATASET_DIR}: version {m.get('version')} '{m.get('label')}', snapshot {m['snapshot_id'][:16]}, "
@@ -83,6 +85,7 @@ def check() -> None:
     if Path(KB_PATH).is_file():
         meta = dict(sqlite3.connect(f"file:{KB_PATH}?mode=ro", uri=True).execute("SELECT key, value FROM kb_meta"))
         ok = meta.get("snapshot_id") == m["snapshot_id"]
+        stale += [] if ok else ["KB"]
         print(f"KB {KB_PATH}: {'matches' if ok else 'STALE (' + (meta.get('snapshot_id') or 'no id')[:12] + ')'}, "
               f"{meta.get('activities')} activities, built {meta.get('built_on')}")
     else:
@@ -91,9 +94,12 @@ def check() -> None:
     if sug.is_file():
         s = json.loads(sug.read_text())
         ok = s.get("snapshot") == dataset.fingerprint()
+        stale += [] if ok else ["suggestions"]
         print(f"suggestions: {'match' if ok else 'STALE (' + str(s.get('snapshot')) + ')'}, {s.get('count')} questions, built {s.get('built')}")
     else:
         print("suggestions: not built")
+    if stale:
+        sys.exit(f"stale: {', '.join(stale)} (run `build_dataset.py build`)")
 
 
 if __name__ == "__main__":

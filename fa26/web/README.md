@@ -69,10 +69,14 @@ Other models and the `template_only` / `free_cypher_only` routes are reserved fo
 
 ## Data
 
-`IATI_GRAPH_DIR` must point at the CSV folder that was loaded into Neo4j, because evidence ids are row numbers in
-those files (default `fa26/benchmark/snapshot`, the 505-activity benchmark snapshot). For the pipeline output use
-`IATI_GRAPH_DIR=fa26/data/graph IATI_GRAPH_LABEL="pipeline output"` after loading that folder with
-`retrieval/load_neo4j.py --graph-dir fa26/data/graph`.
+The site runs on one pinned dataset: a folder of graph CSVs with its `manifest.json` (`src/dataset.py`), by default
+`fa26/benchmark/snapshot` (version 3 since 2026-12-02: the pipeline output of that day, 449 activities). It must be the
+data loaded in Neo4j, because evidence ids are row numbers in those files; `/api/meta` reports whether the graph holds
+the same snapshot id (`LoadMeta.snapshot_id`, written by `retrieval/load_neo4j.py --graph-dir fa26/benchmark/snapshot`).
+To change the data: `python fa26/scripts/build_dataset.py pin --from fa26/data/graph --version N --label "..."`, load
+that folder into Neo4j, then `build_dataset.py build` (KB and suggestions) and `check`. `IATI_DATASET_DIR` (or the older
+`IATI_GRAPH_DIR`) points the server at another pinned folder; the page label comes from the manifest unless
+`IATI_GRAPH_LABEL` overrides it.
 
 ## Deploy to Fly.io
 

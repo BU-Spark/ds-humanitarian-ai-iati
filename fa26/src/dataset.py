@@ -160,8 +160,14 @@ def write_manifest(dataset_dir: Path, version: int, label: str, source_commit: s
 
 def check_graph(run_cypher, dataset_dir: Path = DATASET_DIR) -> dict:
     """Does the graph database hold this dataset? The loader records LoadMeta.snapshot_id when the directory it
-    loaded had a manifest; otherwise the activity count is compared. Returns {'ok', 'detail', ...}; never raises."""
-    m = manifest(dataset_dir)
+    loaded had a manifest; otherwise the activity count is compared. Returns {'ok': True | False | None, 'detail',
+    'graph_snapshot_id', 'graph_activities'}; None means it could not be checked (database down, unpinned
+    directory). Never raises."""
+    try:
+        m = manifest(dataset_dir)
+    except Exception as e:                                   # unpinned directory or a broken manifest
+        return {"ok": None, "detail": f"dataset not pinned: {type(e).__name__}: {e}"[:200], "graph_snapshot_id": None,
+                "graph_activities": None}
     want_id, want_n = m["snapshot_id"], m["files"].get("nodes_activities.csv", {}).get("rows")
     try:
         meta = run_cypher("MATCH (m:LoadMeta {name: 'retrieval-loader'}) RETURN m.snapshot_id AS sid, m.source AS src")
@@ -172,8 +178,11 @@ def check_graph(run_cypher, dataset_dir: Path = DATASET_DIR) -> dict:
         return {"ok": None, "detail": f"database not reachable: {type(e).__name__}", "graph_snapshot_id": None,
                 "graph_activities": None}
     if got_id:
-        ok = got_id == want_id
-        detail = "graph snapshot id matches the dataset" if ok else f"graph holds snapshot {got_id[:12]}, dataset is {want_id[:12]}"
+        ok = got_id == want_id and (got_n is None or got_n == want_n)
+        detail = ("graph snapshot id matches the dataset" if got_id == want_id else
+                  f"graph holds snapshot {got_id[:12]}, dataset is {want_id[:12]}")
+        if got_id == want_id and not ok:
+            detail = f"graph snapshot id matches but it has {got_n} activities, dataset has {want_n} (partial load?)"
     else:
         ok = got_n == want_n
         detail = (f"graph has {got_n} activities, dataset has {want_n}" + ("" if ok else " (mismatch)")

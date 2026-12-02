@@ -22,7 +22,7 @@ Environment (read by src/ask.py from fa26/.env, never logged or returned):
   IATI_DATASET_DIR (or IATI_GRAPH_DIR) pinned CSV folder with its manifest.json (src/dataset.py); its rows are the
                    evidence ids and it must be the data loaded in Neo4j (/api/meta reports the check; default
                    fa26/benchmark/snapshot)
-  IATI_GRAPH_LABEL label shown on the page for that data (default "benchmark snapshot")
+  IATI_GRAPH_LABEL label shown on the page for that data (default: the manifest's label)
   PORT             listen port (default 8080)
   IATI_BASIC_AUTH  optional "user:password"; when set, every route except /api/health asks for it (browser login)
 """
@@ -53,7 +53,16 @@ from threads import CHANGE_FILLS, REASON_SLOT, ThreadStore, confirm_offered, con
 
 import dataset  # noqa: E402
 GRAPH_DIR = dataset.DATASET_DIR                       # IATI_DATASET_DIR (or IATI_GRAPH_DIR), else benchmark/snapshot
-GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL") or dataset.read_manifest().get("label") or "pinned dataset"
+def _label() -> str:
+    if os.environ.get("IATI_GRAPH_LABEL"):
+        return os.environ["IATI_GRAPH_LABEL"]
+    try:
+        return dataset.read_manifest().get("label") or "pinned dataset"
+    except Exception:                 # an unpinned directory (no manifest.json): the page still loads, /api/meta says so
+        return "unpinned data"
+
+
+GRAPH_LABEL = _label()
 DEFAULT_MODEL = os.environ.get("IATI_ASK_MODEL", "anthropic/claude-sonnet-4-6")
 OPEN_MODELS = ("default",)   # the compare view (other models, other routes) is locked
 MAX_QUESTION = 500
@@ -87,7 +96,10 @@ def engine():
         if _engine is None:
             from ask import Engine
             _engine = Engine(model=DEFAULT_MODEL, snapshot_dir=GRAPH_DIR)
-            chk = _engine.dataset_check()
+            try:
+                chk = _engine.dataset_check()
+            except Exception as e:    # unpinned directory: no manifest to compare with
+                chk = {"ok": None, "detail": f"no dataset manifest: {type(e).__name__}"}
             if chk.get("ok") is False:
                 print(f"[server] WARNING dataset mismatch: {chk['detail']}", flush=True)
         return _engine
@@ -133,7 +145,7 @@ def meta():
     try:
         info["graph"] = engine().dataset_check()     # does Neo4j hold this dataset (ok True / False / None when down)
     except Exception as e:
-        info["graph"] = {"ok": None, "detail": f"engine not available: {type(e).__name__}"}
+        info["graph"] = {"ok": None, "detail": f"not checked: {type(e).__name__}"}
     return {"dataset": info, "models": list(OPEN_MODELS), "routes": list(ROUTES), "compare": {"locked": True}}
 
 

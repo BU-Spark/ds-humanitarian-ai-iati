@@ -1,5 +1,6 @@
 """Export only public evaluation inputs; never include answer keys or baselines."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 
@@ -30,7 +31,8 @@ def prepare(destination):
     (destination / 'snapshot').mkdir()
     for name in manifest['files']:
         shutil.copyfile(common.SNAPSHOT / name, destination / 'snapshot' / name)
-    shutil.copyfile(common.MANIFEST, destination / 'manifest.json')
+    public = {k: v for k, v in manifest.items() if k != 'dataset'}   # the scope block holds per-publisher counts (Q01)
+    (destination / 'manifest.json').write_text(json.dumps(public, indent=2) + '\n')
     for name in ('questions.json', 'submission_template.json'):
         shutil.copyfile(ROOT / name, destination / name)
     (destination / 'INSTRUCTIONS.txt').write_text(INSTRUCTIONS)

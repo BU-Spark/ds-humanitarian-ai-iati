@@ -22,7 +22,10 @@ from decimal import Decimal
 from pathlib import Path
 
 FA26 = Path(__file__).resolve().parents[1]
-SNAP = FA26 / "benchmark" / "snapshot"
+for p in (FA26 / "src",):
+    sys.path.insert(0, str(p))
+import dataset  # noqa: E402
+SNAP = dataset.DATASET_DIR
 OUT = FA26 / "web" / "static" / "data.json"
 for p in (FA26 / "web", FA26 / "src"):
     sys.path.insert(0, str(p))
@@ -113,7 +116,7 @@ HQ = {"Oxfam GB": [51.75, -1.26], "Oxfam America": [42.36, -71.06], "WFP": [41.9
 CAPITALS = {"SD": [15.50, 32.56], "SS": [4.85, 31.58], "YE": [15.37, 44.19], "PS": [31.50, 34.47], "NG": [9.06, 7.49],
             "SO": [2.05, 45.32], "AF": [34.53, 69.17], "CD": [-4.32, 15.31], "HT": [18.59, -72.31], "LB": [33.89, 35.50],
             "MG": [-18.88, 47.51], "MM": [19.76, 96.08], "ML": [12.64, -8.00]}
-PUB = {"oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America", "wfp": "WFP"}
+PUB = dataset.publisher_names()
 
 
 def globe():
@@ -200,7 +203,7 @@ def main():
     rel_rows = {}
     for k, (f, flt) in SP.REL_COUNTS.items():
         rel_rows[k] = edges.get(flt["edge"], 0) if flt else len(table(f))
-    manifest = json.loads((FA26 / "benchmark" / "snapshot" / "manifest.json").read_text())
+    manifest = dataset.read_manifest(SNAP)
 
     data = {
         "templates": [{"name": k, "cat": category(src, k), "description": v["description"], "params": v["params"],

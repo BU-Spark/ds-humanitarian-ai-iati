@@ -10,5 +10,6 @@ spaces
 tests
 docs
 scripts
+!scripts/build_dataset.py
 web/globe
 **/node_modules

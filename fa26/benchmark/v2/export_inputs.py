@@ -42,7 +42,8 @@ def export(destination,split='development'):
     destination.mkdir(parents=True);(destination/'snapshot').mkdir()
     from common import SNAPSHOT
     for name in manifest['files']:shutil.copyfile(SNAPSHOT/name,destination/'snapshot'/name)
-    save_json(destination/'manifest.json',manifest);save_json(destination/'questions.json',[public(q) for q in qs]);save_json(destination/'submission_template.json',template(qs,manifest['snapshot_id'],split))
+    public_manifest={k:v for k,v in manifest.items() if k!='dataset'}   # the scope block holds per-publisher counts (Q01)
+    save_json(destination/'manifest.json',public_manifest);save_json(destination/'questions.json',[public(q) for q in qs]);save_json(destination/'submission_template.json',template(qs,manifest['snapshot_id'],split))
     (destination/'README.md').write_text(INSTRUCTIONS+', '.join(reason_codes())+'\n\nRecord latency_ms per question when measured; otherwise leave null. Record cost_usd for the whole run only when measured, otherwise null. No API calls are made by this exporter.\n')
     return destination
 if __name__=='__main__':

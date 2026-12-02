@@ -271,14 +271,22 @@ _COVERAGE_PLAIN = [
 ]
 
 
+def _scope_phrase() -> str:
+    """'Oxfam GB, WFP and Oxfam America in 13 hunger-hotspot countries', from the dataset manifest (DATA-6)."""
+    try:
+        import dataset
+        return f"{dataset.publishers_phrase()} in {dataset.countries_phrase()}"
+    except Exception:
+        return "Oxfam GB, Oxfam America and WFP in the hunger-hotspot countries"
+
+
 def coverage_abstain(st, raw):
     """User-facing abstain for an out-of-coverage tool error: a plain sentence (no parameter names, codes or enum
     lists) plus what the snapshot holds. The raw tool error goes to checks for debugging."""
     first = next((t.format(m.group(2)) for rx, t in _COVERAGE_PLAIN for m in [rx.search(raw)] if m),
                  "This request falls outside what the snapshot covers.")
     return {"rows": [], "facts": {}, "status": "abstain", "reasons": ["coverage_unavailable"], "error": None,
-            "explanation": first + " The snapshot holds only hunger-related activities of Oxfam GB, Oxfam America "
-                                   "and WFP in the 13 hunger-hotspot countries.",
+            "explanation": first + f" The dataset holds only hunger-related activities of {_scope_phrase()}.",
             "checks": list(st.get("checks") or []) + [f"coverage: {raw[:300]}"]}
 
 
