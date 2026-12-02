@@ -48,7 +48,7 @@ for p in (WEB, FA26 / "src"):
 
 from views import build_views  # noqa: E402
 from suggest import pick as pick_suggestions  # noqa: E402
-from threads import REASON_SLOT, ThreadStore, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
+from threads import CHANGE_FILLS, REASON_SLOT, ThreadStore, confirm_offered, confirm_reply, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
 
 GRAPH_DIR = Path(os.environ.get("IATI_GRAPH_DIR") or FA26 / "benchmark" / "snapshot")
 GRAPH_LABEL = os.environ.get("IATI_GRAPH_LABEL", "benchmark snapshot")
@@ -93,6 +93,7 @@ class AskIn(BaseModel):
     model: str = "default"
     route: str = "auto"
     thread_id: str | None = Field(default=None, max_length=40)
+    confirm_for: str | None = Field(default=None, max_length=40)   # answer id a Yes / Not quite button belongs to
 
 
 THREADS = ThreadStore()
@@ -133,6 +134,7 @@ def ask(body: AskIn, request: Request, response: Response):
         raise HTTPException(503, "The answer service is not available right now. Please try again in a minute.")
     sid = session_of(request, response)
     question = body.question.strip()
+    typed = question                                           # shown in the page as the user wrote it
     if not question:
         raise HTTPException(422, "Please type a question.")
     thread = THREADS.get(body.thread_id, sid) if body.thread_id else None
@@ -140,8 +142,23 @@ def ask(body: AskIn, request: Request, response: Response):
         tid, thread = THREADS.create(sid)
     else:
         tid = body.thread_id
-    history = [t["standalone"] for t in thread["turns"]]
-    prior_user = [t["question"] for t in thread["turns"]]     # the user's own earlier words (question frame)
+    # chat turns (greetings, confirmations) carry nothing for the rewrite or the question frame
+    data_turns = [t for t in thread["turns"] if not t["answer"].get("chat")]
+    history = [t["standalone"] for t in data_turns]
+    prior_user = [t["question"] for t in data_turns]          # the user's own earlier words (question frame)
+    # a reply to "Is this what you were looking for?": a button names the answer it belongs to; a typed reply refers to
+    # the last turn only
+    target = None
+    if body.confirm_for:
+        target = next((t for t in thread["turns"] if t["answer"].get("id") == body.confirm_for and t["thread"].get("confirm")), None)
+    elif thread["turns"] and thread["turns"][-1]["thread"].get("confirm"):
+        target = thread["turns"][-1]
+    if target:
+        kind = confirm_reply(question)
+        if kind and kind[0] in ("yes", "no", "dismiss"):
+            return confirm_turn(thread, tid, question, kind[0], target, response)
+        if kind:                                               # "not quite, for Mali": the rest is the follow-up
+            question = kind[1]
     standalone, rw_usage = question, {"in": 0, "out": 0}
     last = thread["turns"][-1] if thread["turns"] else None
     slots = composed = None
@@ -172,7 +189,7 @@ def ask(body: AskIn, request: Request, response: Response):
                          after_clarify=after_clarify)
     except ValueError as e:
         raise HTTPException(423, str(e))
-    answer["question"] = question
+    answer["question"] = typed
     answer["standalone"] = standalone
     answer["tokens"] = {k: answer.get("tokens", {}).get(k, 0) + rw_usage[k] for k in ("in", "out")}
     rows = eng.evidence_rows(answer, limit=None)
@@ -185,9 +202,37 @@ def ask(body: AskIn, request: Request, response: Response):
         answer["detail"] = answer.get("explanation")
         answer["explanation"] = phrase_clarify(answer, meta["options"])
     meta["suggestions"] = pick_suggestions(answer, standalone)     # pre-run follow-ups (scripts/build_suggestions.py)
-    meta["turn"] = len(thread["turns"]) + 1
+    meta["confirm"] = confirm_offered(answer)                     # "Is this what you were looking for?" under the answer
+    with THREADS._lock:
+        thread["n"] = thread.get("n", len(thread["turns"])) + 1
+        meta["turn"] = thread["n"]
     out = {"answer": answer, "views": views, "thread": meta}
     THREADS.add_turn(thread, {"question": question, "standalone": standalone, **out})
+    return JSONResponse(out, headers={k: v for k, v in response.headers.items() if k.lower() == "set-cookie"})
+
+
+def confirm_turn(thread, tid, question, kind, answered, response):
+    """Yes: the page opens the full dashboard of the answered turn. No: ask what should change (fill-in buttons).
+    No engine call; the turn is stored like any other so the thread replays it."""
+    a0 = answered["answer"]
+    if kind == "yes":
+        text = f"Opening the full dashboard for: {answered.get('standalone') or a0.get('question')}"
+        meta_extra = {"action": {"open_dashboard": a0.get("id")}}
+    elif kind == "dismiss":
+        text = "All right. Ask another question whenever you like."
+        meta_extra = {}
+    else:
+        text = ("What should change? Pick one below and finish the sentence, or type it, for example: "
+                "and in Mali, and for Oxfam GB, in 2021.")
+        meta_extra = {"fills": CHANGE_FILLS}
+    with THREADS._lock:
+        thread["n"] = thread.get("n", len(thread["turns"])) + 1     # turn numbers keep counting after old turns are dropped
+        n = thread["n"]
+    answer = {"id": f"CF{n}", "question": question, "standalone": question, "status": "abstain",
+              "chat": f"confirm_{kind}", "facts": {}, "reasons": [], "explanation": text, "options": [], "model_calls": 0}
+    meta = {"id": tid, "standalone": question, "rewritten": False, "options": [], "turn": n, **meta_extra}
+    out = {"answer": answer, "views": {}, "thread": meta}
+    THREADS.add_turn(thread, {"question": question, "standalone": question, **out})
     return JSONResponse(out, headers={k: v for k, v in response.headers.items() if k.lower() == "set-cookie"})
 
 
@@ -205,6 +250,7 @@ def index():
 
 
 @app.get("/t/{thread_id}")
+@app.get("/t/{thread_id}/d/{rest}")
 @app.get("/library")
 @app.get("/library/{rest:path}")
 def client_route(thread_id: str = "", rest: str = ""):

@@ -236,6 +236,60 @@ def compose(base: str, slots: dict):
     return q + "?"
 
 
+# ------------------------------------------------------------------------------ answer confirmation (dashboard) --
+# After an answer that has a dashboard, the page asks "Is this what you were looking for?". The buttons send ordinary
+# turns ("Yes, open the dashboard" / "Not quite"), so a typed reply is recognised by the same rule as a click.
+LIST_TOOLS = {"kb_search", "rt_activities"}
+_YES_WORDS = (r"yes|yeah|yep|yup|yes please|sure|ok(?:ay)? yes|yes ok(?:ay)?|correct|exactly|exactly right|right|that'?s (?:it|right|correct|"
+              r"what i (?:wanted|needed))|this is (?:it|what i (?:wanted|needed))|looks (?:right|good)|oui|si|claro|d'?accord|"
+              r"(?:please\s+)?(?:open|show(?: me)?|go to|take me to)\s+(?:it|the\s+(?:full\s+)?(?:evidence\s+)?dashboard|dashboard)(?:\s+please)?")
+_YES = re.compile(rf"^(?:{_YES_WORDS})(?:[\s,.!]+(?:{_YES_WORDS}))*[\s.!]*$", re.I)
+_YES_BUT = re.compile(rf"^(?:{_YES_WORDS})[\s,]+(?:but|and|only|just)\s+(.+)$", re.I)
+_DISMISS = re.compile(r"^(?:no|nah|nope)?[\s,.!]*(?:thanks|thank you|worries|problem|need|idea|it'?s fine|its fine|that'?s fine|that is fine|"
+                      r"all good|i'?m good|im good|not now|maybe later|later|never ?mind|nevermind|it'?s ok(?:ay)?|that'?s ok(?:ay)?)[\s.!]*$", re.I)
+_NO = re.compile(r"^(?:no|nope|nah|non|not quite|not really|not exactly|wrong|incorrect|that'?s not (?:it|right|what i (?:wanted|meant|needed))|"
+                 r"not what i (?:wanted|meant|needed))\b[\s,.!:;-]*(?:(?:i\s+(?:meant|mean|want(?:ed)?|need(?:ed)?)|instead|rather|make it|use|try)\b[\s,:]*)?(.*)$", re.I)
+_VAGUE_REST = re.compile(r"^(?:the\s+)?(?:wrong\s+)?(?:country|organisation|organization|org|publisher|year|period|measure|money measure|"
+                         r"currency|number|answer|one|thing|data|result|it|that)s?(?:\s+(?:is|was))?(?:\s+wrong)?$", re.I)
+
+
+def confirm_offered(answer: dict) -> bool:
+    """The answer has a dashboard worth opening: facts, no failure or outage, not a list."""
+    return (answer.get("status") == "answer" and bool(answer.get("facts")) and not answer.get("error")
+            and not answer.get("unavailable") and not answer.get("chat") and answer.get("tool") not in LIST_TOOLS)
+
+
+def confirm_reply(text: str):
+    """For a reply to "Is this what you were looking for?":
+    ('yes', None) open the dashboard | ('no', None) ask what should change | ('dismiss', None) leave it |
+    ('refine', rest) the rest is the follow-up ("not quite, for Mali", "yes but in GBP") | None (not a reply to it)."""
+    t = re.sub(r"[\u2018\u2019`]", "'", (text or "").strip())
+    t = re.sub(r"^s\u00ed\b", "si", t, flags=re.I)
+    if not t or len(t) > 200:
+        return None
+    if _YES.match(t):
+        return ("yes", None)
+    m = _YES_BUT.match(t)
+    if m and re.search(r"[a-z0-9]", m.group(1), re.I):
+        return ("refine", m.group(1).strip(" ,.;:-"))
+    if _DISMISS.match(t):
+        return ("dismiss", None)
+    m = _NO.match(t)
+    if m:
+        rest = m.group(1).strip(" ,.;:-")
+        if not re.search(r"[a-z0-9]", rest, re.I) or _VAGUE_REST.match(rest.rstrip("?!")):
+            return ("no", None)               # "no", "wrong country": what should change is asked, not guessed
+        return ("refine", rest)
+    return None
+
+
+CHANGE_FILLS = [{"label": "A different country", "fill": "and in "},
+                {"label": "A different organisation", "fill": "and for "},
+                {"label": "A different year", "fill": "and in 20"},
+                {"label": "A different money measure", "fill": "I mean "},
+                {"label": "A different currency", "fill": "in "}]
+
+
 class ThreadStore:
     def __init__(self, max_threads: int = MAX_THREADS):
         self._t: OrderedDict[str, dict] = OrderedDict()
@@ -270,4 +324,4 @@ class ThreadStore:
             return len(t["turns"])
 
 
-__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose"]
+__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose", "confirm_offered", "confirm_reply", "CHANGE_FILLS"]

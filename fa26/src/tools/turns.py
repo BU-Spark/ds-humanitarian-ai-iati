@@ -24,7 +24,7 @@ GREETING = re.compile(
     r"what'?s up|whats up|wassup|nice to meet you|comment (?:ca|ça) va|ca va|ça va|como estas|que tal)"
     r"(?:\s+(?:today|doing))?)?" + _TAIL + "$")
 THANKS = re.compile(
-    r"^(?:ok(?:ay)?|k|kk|cool|great|nice|perfect|awesome|got it|understood|sounds good|alright|all right|fine|sure|"
+    r"^(?:ok(?:ay)?|k|kk|yes|yeah|yep|yup|cool|great|nice|perfect|awesome|got it|understood|sounds good|alright|all right|fine|sure|"
     r"thanks|thank you|thank u|thanku|thx|ty|tysm|cheers(?: mate)?|much appreciated|appreciated|lol|haha|merci(?: beaucoup)?|gracias|muchas gracias)"
     r"(?:[\s,!.]+(?:so much|very much|a lot|again|for (?:the|your) help|for that|that helps|thanks|thank you|thx|"
     r"great|cool|perfect|got it))*" + _TAIL + "$")

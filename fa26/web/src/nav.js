@@ -5,6 +5,8 @@
    every close path is one Back. This block runs in the same module scope as the code above (assemble.py). */
 history.scrollRestoration = 'manual';
 const NAV = {base: 'home', overlay: null, thread: null};
+let DASH = null, dashPushed = false, threadY = 0;      // the full-dashboard view of one answer (see openDashboard)
+let TITLE0 = '';
 const ALIAS = {guards: 'checks', guard: 'checks', retrieval: 'tools', graph: 'schema', neo4j: 'schema'};
 const libKey = k => (LIB[k] ? k : ALIAS[k] && LIB[ALIAS[k]] ? ALIAS[k] : null);
 const libPath = (k, sub) => '/library/' + k + (sub ? '/' + encodeURIComponent(sub) : '');
@@ -63,7 +65,10 @@ function libTabs() {
 }
 
 /* ---------------- bases: home, thread, libraries index ---------------- */
+let LAST_THREAD = null;
 function showBase(base, tid) {
+  if (base === 'thread') LAST_THREAD = tid;
+  if (base !== 'home' && DASH) leaveDashboard();
   NAV.base = base; NAV.thread = base === 'thread' ? tid : null;
   document.body.classList.toggle('inthread', base === 'thread');
   document.body.classList.toggle('libindex', base === 'library-index');
@@ -72,15 +77,26 @@ function showBase(base, tid) {
 }
 let CUR_HOME = null;
 addEventListener('popstate', e => {
+  if (!e.state && location.hash) return;          // an in-page anchor (top nav, logo) moved the view: same base, same layer
   const s = e.state || {};
   if (s.ov) { if (s.base && s.base !== NAV.base) restoreBase(s); showOverlay(s.ov.key, s.ov.sub); overlayPushed = true; return; }
   if (NAV.overlay) hideOverlay();
   overlayPushed = false;
+  if (s.dash) {                                   // forward into a dashboard entry
+    if (NAV.thread !== s.dash.t) {
+      if (LAST_THREAD === s.dash.t && TURNS.length) { NAV.thread = s.dash.t; openDashboard(s.dash.id, false); }
+      else loadThread(s.dash.t).then(ok => { if (ok && NAV.thread === s.dash.t) openDashboard(s.dash.id, false); });
+    }
+    else openDashboard(s.dash.id, false);
+    dashPushed = true; return;
+  }
+  if (DASH && s.base === 'thread') { dashPushed = false; const t = DASH.t; leaveDashboard(); returnToThread(t); return; }
+  if (DASH) leaveDashboard();
   restoreBase(s);
 });
 function restoreBase(s) {
   const base = s.base || (location.pathname.startsWith('/t/') ? 'thread' : location.pathname.startsWith('/library') ? 'library-index' : 'home');
-  const tid = s.t || (base === 'thread' ? location.pathname.slice(3) : null);
+  const tid = s.t || (base === 'thread' ? location.pathname.slice(3).split('/')[0] : null);
   if (base === 'thread' && tid !== NAV.thread) return loadThread(tid);
   if (base === NAV.base) return;               // same base: the overlay close already restored the scroll position
   showBase(base, tid);
@@ -89,9 +105,9 @@ function restoreBase(s) {
 
 /* ---------------- threads (Google-style follow-ups) ---------------- */
 let TURNS = [];
-const ask = async (question, thread_id) => {
+const ask = async (question, thread_id, extra) => {
   const r = await fetch(API.url('/api/ask'), {method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
-    body: JSON.stringify({question, thread_id: thread_id || null})});
+    body: JSON.stringify({question, thread_id: thread_id || null, ...(extra || {})})});
   if (!r.ok) { let m = 'HTTP ' + r.status; try { const d = (await r.json()).detail; if (typeof d === 'string') m = d; } catch (e) {} throw Object.assign(new Error(m), {status: r.status}); }
   return r.json();
 };
@@ -155,6 +171,9 @@ function turnHtml(res) {
   if ((a.reasons || []).length || detail) body += `<details class="tdetail"><summary>Details</summary>${
     detail ? `<p>${esc(detail)}</p>` : ''}${(a.reasons || []).length ? `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>` : ''}</details>`;
   if (showsDash(a)) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
+  if (k === 'answer' && t.confirm && showsDash(a)) body += `<div class="confirm"><span>Is this what you were looking for?</span>${
+    ['Yes, open the dashboard', 'Not quite'].map(o => `<button type="button" data-opt="${esc(o)}" data-for="${esc(a.id)}">${esc(o)}</button>`).join('')}</div>`;
+  if ((t.fills || []).length) body += `<div class="fills">${t.fills.map(f => `<button type="button" data-fill="${esc(f.fill)}">${esc(f.label)}</button>`).join('')}</div>`;
   const sugs = (t.suggestions || []).filter(o => typeof o === 'string' && o.trim());
   if (k === 'answer' && sugs.length) body += `<div class="sugs"><span>Try next</span>${sugs.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   /* at most one "Understood as" line: the plan in plain words; for a follow-up without one, the rewritten question */
@@ -176,14 +195,17 @@ function addTurn(res) {
   const n = document.createElement('div'); n.className = 'turn'; n.innerHTML = turnHtml(res);
   turnsEl.appendChild(n);
   n.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
-    n.querySelectorAll('[data-opt]').forEach(x => { x.disabled = true; x.classList.toggle('chosen', x === b); });
-    followUp(b.dataset.opt);
+    b.parentElement.querySelectorAll('[data-opt]').forEach(x => { x.disabled = true; x.classList.toggle('chosen', x === b); });
+    followUp(b.dataset.opt, b.dataset.for ? {confirm_for: b.dataset.for} : null);   // a confirm button names its answer
   });
   const sd = n.querySelector('.showdash'); if (sd) sd.onclick = () => placeDash(TURNS.indexOf(res));
+  n.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => {        // fills the box; the user finishes the sentence
+    const fin = document.getElementById('followin'); fin.value = b.dataset.fill; fin.focus(); fin.setSelectionRange(fin.value.length, fin.value.length);
+  });
   placeDash(TURNS.length - 1);
   n.scrollIntoView({behavior: RM ? 'instant' : 'smooth', block: 'start'});
 }
-async function followUp(q) {
+async function followUp(q, extra) {
   q = (q || '').trim(); if (!q) return;
   const fin = document.getElementById('followin'), ff = document.getElementById('followform');
   const pend = document.createElement('div'); pend.className = 'turn pending';
@@ -192,12 +214,14 @@ async function followUp(q) {
   ff.classList.add('busy'); fin.value = '';
   try {
     const startedIn = NAV.thread;
-    const res = await ask(q, startedIn);
+    const res = await ask(q, startedIn, extra);
     pend.remove();
     if (NAV.base !== 'thread' || NAV.thread !== startedIn) return;     // user navigated away; the server keeps the turn
     const tid = res.thread && res.thread.id;
     if (tid && NAV.thread !== tid) { NAV.thread = tid; history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid); }
     addTurn(res);
+    const act = res.thread && res.thread.action;
+    if (act && act.open_dashboard) openDashboard(act.open_dashboard, true);   // live replies only, never on a replay
   } catch (err) {
     pend.querySelector('.loadpill').outerHTML = `<p class="texpl">${esc(serviceMsg(err))}</p>`;
   } finally { ff.classList.remove('busy'); fin.focus({preventScroll: true}); }
@@ -208,7 +232,9 @@ async function loadThread(tid) {
   try {
     const r = await fetch(API.url('/api/thread/' + encodeURIComponent(tid)), {credentials: 'same-origin'});
     if (!r.ok) throw new Error(r.status === 404 ? 'This conversation is not available in this browser. Threads are kept per browser and are cleared when the service restarts.' : 'HTTP ' + r.status);
-    const t = await r.json(); t.turns.forEach(addTurn);
+    const t = await r.json();
+    if (NAV.base !== 'thread' || NAV.thread !== tid) return false;      // the user left while it loaded (NAV in-flight rule)
+    t.turns.forEach(addTurn); return true;
   } catch (err) { turnsEl.innerHTML = `<div class="turn"><p class="texpl">${esc(err.message)}</p></div>`; }
 }
 document.getElementById('followform').addEventListener('submit', e => { e.preventDefault(); followUp(document.getElementById('followin').value); });
@@ -220,6 +246,57 @@ document.getElementById('newthread').onclick = () => { history.pushState({base: 
 const _renderAll = renderAll;
 renderAll = function (res) { if (NAV.base !== 'thread') CUR_HOME = res; _renderAll(res); };
 
+/* ---------------- full dashboard of one answer: /t/<thread>/d/<answer id> ----------------
+   Opened from "Yes, open the dashboard". It shows THIS turn's real result (never the home example), names the question,
+   and is one history entry: Back (or Esc, or the banner button) returns to the conversation where it was (NAV-1, NAV-2). */
+const fromEl = document.createElement('div');
+fromEl.id = 'fromthread'; fromEl.className = 'fromthread'; fromEl.hidden = true;
+fromEl.setAttribute('role', 'region'); fromEl.setAttribute('aria-label', 'Dashboard of an answer from your conversation');
+fromEl.innerHTML = '<span>From your conversation</span><b id="fromq" aria-live="polite"></b><button type="button" id="backthread">Back to the conversation</button>';
+dashHome.before(fromEl);
+const dashPath = (tid, id) => '/t/' + tid + '/d/' + encodeURIComponent(id);
+function openDashboard(id, push) {
+  const res = TURNS.find(r => r.answer && r.answer.id === id && !r.answer.chat);
+  if (!res || !NAV.thread) return false;
+  const tid = NAV.thread;
+  const scroller = turnsEl.parentElement;           // the conversation scrolls inside <main>, not the window
+  threadY = scroller ? scroller.scrollTop : 0;
+  if (push) { history.pushState({base: 'home', dash: {t: tid, id}}, '', dashPath(tid, id)); dashPushed = true; }
+  DASH = {t: tid, id};
+  showBase('home');
+  _renderAll(res);                                   // this answer, not the home example (CUR_HOME is left alone)
+  const q = (res.thread && res.thread.standalone) || res.answer.question || '';
+  document.getElementById('fromq').textContent = '\u201c' + q + '\u201d';
+  document.getElementById('liveq').textContent = '"' + q + '"';
+  fromEl.hidden = false; document.body.classList.add('fromdash');
+  if (!TITLE0) TITLE0 = document.title;
+  document.title = 'Dashboard: ' + q + ' \u00b7 IATI Atlas';
+  requestAnimationFrame(() => document.getElementById('backthread').focus({preventScroll: true}));
+  requestAnimationFrame(() => document.getElementById('live').scrollIntoView({behavior: 'instant', block: 'start'}));
+  return true;
+}
+function closeDashboard() {                          // Back to the conversation: one Back when we pushed, else replace
+  if (!DASH) return;
+  if (dashPushed) { dashPushed = false; history.back(); return; }
+  const t = DASH.t; history.replaceState({base: 'thread', t}, '', '/t/' + t); leaveDashboard(); returnToThread(t);
+}
+function leaveDashboard() {
+  const was = DASH; DASH = null; fromEl.hidden = true; document.body.classList.remove('fromdash');
+  if (TITLE0) document.title = TITLE0;
+  if (was) requestAnimationFrame(() => {             // focus returns to the Yes button of that answer, else the input
+    const btn = [...document.querySelectorAll('#turns [data-for]')].find(b => b.dataset.for === was.id && /^Yes/.test(b.textContent));
+    (btn && !btn.disabled ? btn : document.getElementById('followin')).focus({preventScroll: true});
+  });
+}
+function returnToThread(tid) {
+  if (TURNS.length && LAST_THREAD === tid) {         // the conversation is still in the page: no reload, same place
+    showBase('thread', tid); const sc = turnsEl.parentElement, to = () => { if (sc) sc.scrollTop = threadY; };
+    requestAnimationFrame(to); setTimeout(to, 250);   // again once the dashboards and fonts have re-laid out
+  } else loadThread(tid);
+}
+document.getElementById('backthread').onclick = closeDashboard;
+addEventListener('keydown', e => { if (e.key === 'Escape' && DASH && !NAV.overlay) { e.preventDefault(); closeDashboard(); } });
+
 /* ---------------- first load: deep links ---------------- */
 {
   const p = location.pathname;
@@ -229,12 +306,23 @@ renderAll = function (res) { if (NAV.base !== 'thread') CUR_HOME = res; _renderA
     history.replaceState({base: 'library-index'}, '', '/library');
     document.getElementById('libindex').scrollIntoView({behavior: 'instant'});
     if (m[1] && libKey(m[1])) openOverlay(m[1], m[2] ? decodeURIComponent(m[2]) : null);
+  } else if (/^\/t\/[^/]+\/d\/[^/]+$/.test(p)) {
+    const [, tid, id] = p.match(/^\/t\/([^/]+)\/d\/([^/]+)$/);
+    history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid);
+    loadThread(tid).then(ok => {
+      if (!ok || NAV.base !== 'thread' || NAV.thread !== tid) return;      // left, or the thread is not available
+      if (!openDashboard(decodeURIComponent(id), true)) {
+        const n = document.createElement('div'); n.className = 'turn';
+        n.innerHTML = '<p class="texpl">That dashboard is no longer in this conversation (older answers are dropped after a while). Ask the question again to see it.</p>';
+        turnsEl.appendChild(n);
+      }
+    });
   } else if (p.startsWith('/t/')) {
     history.replaceState({base: 'thread', t: p.slice(3)}, '', p); loadThread(p.slice(3));
   } else history.replaceState({base: 'home', y: 0}, '', p + location.hash);
 }
 document.getElementById('libindexgrid').innerHTML = Object.keys(TITLES).map(k => `<button class="mod" data-lib="${k}"><span>Library</span><b>${esc(TITLES[k])}</b></button>`).join('');
 window.__atlasNav = {
-  state: () => ({base: NAV.base, overlay: NAV.overlay ? libPath(NAV.overlay.key, NAV.overlay.sub) : null, thread: NAV.thread}),
+  state: () => ({base: NAV.base, overlay: NAV.overlay ? libPath(NAV.overlay.key, NAV.overlay.sub) : null, thread: NAV.thread, dash: DASH}),
   open: path => { const m = String(path).match(/^\/library\/([^/]+)(?:\/(.+))?$/); if (m) openOverlay(m[1], m[2] ? decodeURIComponent(m[2]) : null); },
 };
