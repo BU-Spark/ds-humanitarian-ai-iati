@@ -17,6 +17,8 @@ CASES = [
      "3 results for activities per publisher; the largest is WFP with 305."),
     ("kb_search", {"query": "cash", "country": "SO"}, {"a": {"value": "t1"}, "b": {"value": "t2"}}, 15,
      "15 activities match the keyword search for 'cash' in Somalia; the list below shows 2."),
+    ("kb_search", {"query": "school meals", "country": "SO"}, {"a": {"value": "t1"}, "b": {"value": "t2"}, "c": {"value": "t3"}}, 1,
+     "1 activity mentions every part of the keyword search for 'school meals' in Somalia; the list below shows the 3 closest matches."),
     ("rt_transaction_totals", {"publisher": "wfp", "country": "AF", "transaction_type": "Expenditure"},
      {"wfp [USD]": {"value": "10.5"}, "wfp [EUR]": {"value": "2"}}, None, None),
     ("date_extreme", {"which": "latest", "field": "last_updated", "publisher": "wfp"}, {"date": {"value": "2026-06-30"}}, None,

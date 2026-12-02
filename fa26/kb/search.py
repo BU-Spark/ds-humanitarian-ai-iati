@@ -6,9 +6,13 @@ citations (IATI identifiers) and CSV export.
     python -m kb.search "school meals" --publisher wfp --limit 20 --export out.csv
     python -m kb.search "malnutrition" --min-confidence medium --json
 
-A question is turned into an OR of its content words, so an activity that
-matches more of them (and rarer ones) ranks higher, BM25-style. Words in
-"double quotes" must appear together as a phrase.
+A question is split into concepts: a phrase in "double quotes", a group of
+words that mean the same thing (kb/synonyms.py: English, French and
+abbreviations, so "school meals" also finds "repas scolaires"), or a single
+content word. Ranking matches ANY concept, so an activity that matches more
+of them (and rarer ones) ranks higher, BM25-style. count() is stricter: it
+counts the activities that mention EVERY concept, which is what "N
+activities mention X" should mean.
 """
 import argparse
 import csv
@@ -16,9 +20,12 @@ import json
 import re
 import sqlite3
 import sys
+import unicodedata
 from pathlib import Path
 
 from config import HOTSPOTS, KB_PATH
+
+from kb.synonyms import GROUPS
 
 # bm25() weights, in activities_fts column order:
 # iati_identifier (unindexed), title, description, organisations, sectors, places
@@ -29,7 +36,7 @@ STOPWORDS = set("""
 a an and are as at be by did do does for from has have how in into is it its
 of on or that the their them there these this those to was were what when where
 which who whom why will with about any all also show list find give me tell
-project projects activity activities programme programmes program programs
+help helping helps project projects activity activities programme programmes program programs
 """.split())
 
 EXPORT_FIELDS = ["rank", "iati_identifier", "title", "publisher_name",
@@ -38,19 +45,67 @@ EXPORT_FIELDS = ["rank", "iati_identifier", "title", "publisher_name",
                  "sectors", "score", "snippet", "description"]
 
 
-def to_fts_query(text):
-    """Free text -> FTS5 query string, or "" if nothing searchable is left.
-    Every term is quoted, so punctuation and FTS5 keywords (AND, NOT, NEAR)
-    in a question can't cause syntax errors."""
-    phrases = re.findall(r'"([^"]+)"', text)
-    rest = re.sub(r'"[^"]*"', " ", text)
-    terms = [f'"{p.strip()}"' for p in phrases if p.strip()]
+def _plain(text):
+    """Lower case, accents removed: how the KB's tokenizer sees text."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower())
+                   if not unicodedata.combining(c))
+
+
+# each member as a pattern over plain text; longest first, so "food
+# assistance for assets" wins over "food assistance"
+_MEMBERS = sorted(((re.compile(r"(?<!\w)" + re.escape(_plain(m)) + r"s?(?!\w)"), i)
+                   for i, g in enumerate(GROUPS) for m in g),
+                  key=lambda x: -len(x[0].pattern))
+
+
+def _quote(term):
+    return '"' + term.replace('"', " ").strip() + '"'
+
+
+def concepts(text, expand=True):
+    """The question's concepts, each a list of alternative terms (any one of
+    them counts as a mention). Without expand, every concept is one term."""
+    out = [[p.strip()] for p in re.findall(r'"([^"]+)"', text) if p.strip()]
+    rest = re.sub(r'"[^"]*"', " ", text).lower()
+    if expand:
+        rest = _plain(rest)  # the patterns are accent-free, like the KB's tokenizer
+        found = []
+        for pat, gi in _MEMBERS:
+            for m in pat.finditer(rest):
+                if gi not in found:
+                    found.append(gi)
+                rest = rest[:m.start()] + " " * (m.end() - m.start()) + rest[m.end():]
+        out += [list(GROUPS[gi]) for gi in found]
     seen = set()
-    for w in re.findall(r"\w+", rest.lower()):
+    for w in re.findall(r"\w+", rest):
         if len(w) > 1 and w not in STOPWORDS and w not in seen:
             seen.add(w)
-            terms.append(f'"{w}"')
+            out.append([w])
+    return out
+
+
+def to_fts_query(text, expand=False):
+    """Free text -> FTS5 query that matches ANY concept (for ranking), or ""
+    if nothing searchable is left. Every term is quoted, so punctuation and
+    FTS5 keywords (AND, NOT, NEAR) in a question can't cause syntax errors."""
+    terms, seen = [], set()
+    for alts in concepts(text, expand):
+        for t in alts:
+            q = _quote(t)
+            if q != '""' and q not in seen:
+                seen.add(q)
+                terms.append(q)
     return " OR ".join(terms)
+
+
+def to_fts_query_all(text, expand=True):
+    """Free text -> FTS5 query that needs EVERY concept (for counting)."""
+    parts = []
+    for alts in concepts(text, expand):
+        qs = [q for q in dict.fromkeys(_quote(t) for t in alts) if q != '""']
+        if qs:
+            parts.append("(" + " OR ".join(qs) + ")")
+    return " AND ".join(parts)
 
 
 def _country_code(value):
@@ -65,15 +120,7 @@ def _country_code(value):
     raise ValueError(f"unknown hotspot country {value!r}; use a code such as YE")
 
 
-def search(query, country=None, publisher=None, min_confidence=None,
-           limit=10, kb_path=KB_PATH):
-    """Ranked hits as dicts: every activities column plus rank, score
-    (higher is better) and snippet (matched words in [brackets])."""
-    fts = to_fts_query(query)
-    if not fts:
-        return []
-    if not Path(kb_path).exists():
-        raise FileNotFoundError(f"{kb_path} not found; run `python -m kb.build` first")
+def _where(fts, country, publisher, min_confidence):
     where, params = ["activities_fts MATCH ?"], [fts]
     code = _country_code(country)
     if code:
@@ -87,14 +134,33 @@ def search(query, country=None, publisher=None, min_confidence=None,
                    if n >= CONFIDENCE_ORDER[min_confidence]]
         where.append(f"a.confidence IN ({', '.join('?' * len(allowed))})")
         params += allowed
+    return " AND ".join(where), params
+
+
+def _connect(kb_path):
+    if not Path(kb_path).exists():
+        raise FileNotFoundError(f"{kb_path} not found; run `python -m kb.build` first")
+    db = sqlite3.connect(kb_path)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def search(query, country=None, publisher=None, min_confidence=None,
+           limit=10, kb_path=KB_PATH, expand=True):
+    """Ranked hits as dicts: every activities column plus rank, score
+    (higher is better) and snippet (matched words in [brackets]).
+    expand=False searches the question's own words only."""
+    fts = to_fts_query(query, expand)
+    if not fts:
+        return []
+    where, params = _where(fts, country, publisher, min_confidence)
     sql = f"""
         SELECT a.*, bm25(activities_fts, {', '.join(map(str, WEIGHTS))}) AS bm25,
                snippet(activities_fts, -1, '[', ']', ' ... ', 24) AS snippet
         FROM activities_fts JOIN activities a USING (iati_identifier)
-        WHERE {' AND '.join(where)}
+        WHERE {where}
         ORDER BY bm25 LIMIT ?"""
-    db = sqlite3.connect(kb_path)
-    db.row_factory = sqlite3.Row
+    db = _connect(kb_path)
     try:
         rows = db.execute(sql, [*params, limit]).fetchall()
     finally:
@@ -106,6 +172,24 @@ def search(query, country=None, publisher=None, min_confidence=None,
         h["score"] = round(-h.pop("bm25"), 3)  # SQLite's bm25 is lower-is-better
         hits.append(h)
     return hits
+
+
+def count(query, country=None, publisher=None, min_confidence=None,
+          kb_path=KB_PATH, expand=True):
+    """How many activities mention EVERY concept of the question (any
+    alternative of each), with the same filters as search(). Use this, not
+    len(search(...)), for "N activities mention X": search() ranks
+    activities that match any single word."""
+    fts = to_fts_query_all(query, expand)
+    if not fts:
+        return 0
+    where, params = _where(fts, country, publisher, min_confidence)
+    db = _connect(kb_path)
+    try:
+        return db.execute(f"SELECT count(*) FROM activities_fts JOIN activities a "
+                          f"USING (iati_identifier) WHERE {where}", params).fetchone()[0]
+    finally:
+        db.close()
 
 
 def export_csv(hits, path):
@@ -138,12 +222,17 @@ if __name__ == "__main__":
     ap.add_argument("--export", type=Path, help="write the hits to this CSV")
     ap.add_argument("--json", action="store_true", help="print hits as JSON")
     ap.add_argument("--kb", type=Path, default=KB_PATH)
+    ap.add_argument("--no-expand", action="store_true",
+                    help="search the question's own words only (no synonyms)")
     args = ap.parse_args()
     try:
         hits = search(args.query, args.country, args.publisher,
-                      args.min_confidence, args.limit, args.kb)
+                      args.min_confidence, args.limit, args.kb, not args.no_expand)
+        n = count(args.query, args.country, args.publisher, args.min_confidence,
+                  args.kb, not args.no_expand)
     except (ValueError, FileNotFoundError) as e:
         sys.exit(str(e))
+    print(f"{n} activities mention every part of the question\n")
     if args.json:
         print(json.dumps(hits, ensure_ascii=False, indent=2))
     else:

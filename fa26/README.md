@@ -150,8 +150,9 @@ snapshot, see [the snapshot workflow](docs/raw-snapshots.md). It supports local
 imports, verified downloads, duplicate-content reuse and restoration. The
 existing download command remains unchanged.
 
-## Knowledge base (RAG, Milestone 1)
+## Knowledge base (RAG)
 
-Keyword search over the kept activities, with citations and CSV export:
+Keyword search over the kept activities, with English / French synonyms, citations and CSV export. The website's
+`kb_search` tool uses it:
 `python -m kb.build`, then `python -m kb.search "school meals" --country YE`.
 See [the knowledge base doc](docs/knowledge-base.md).

@@ -20,7 +20,8 @@ So Milestone 1 uses **keyword search in SQLite (FTS5, BM25 ranking)**:
 
 | Milestone | Adds | Status |
 |---|---|---|
-| 1 | Keyword search over the 439 kept activities, citations, export, evaluation | **this** |
+| 1 | Keyword search over the 439 kept activities, citations, export, evaluation | done |
+| 1b | English / French / abbreviation synonyms; an honest "N activities mention X" count; wired into the website | **this** |
 | 2 | IATI's linked documents: about 38 useful WFP pages (Country Strategic Plans, Annual Country Reports). Oxfam publishes none. | next |
 | 3 | Grow the data and measure: all hotspot activities before the hunger filter, WFP results and indicators, embedding search | planned |
 | 4 | Connect to the Neo4j graph once its schema settles | planned |
@@ -34,12 +35,29 @@ python -m kb.build                                   # -> data/kb/kb.sqlite (not
 python -m kb.search "cash vouchers for food" --country YE
 python -m kb.search "school meals" --publisher wfp --limit 20 --export hits.csv
 python -m kb.search "malnutrition" --min-confidence medium --json
+python -m kb.search "school meals" --no-expand          # the question's own words only
 python -m kb.evaluate --show-misses
+python -m kb.evaluate --questions kb/eval_questions_test.json
 ```
 
 - Every hit cites its **IATI identifier**, with publisher, country, status, dates, funders, implementers, the hunger filter's `confidence`, and a snippet with the matched words in `[brackets]`.
 - `--country` takes a hotspot code or name. `--min-confidence medium` leaves out the filter's low-confidence activities.
-- A question becomes an OR of its content words: question words such as "which" or "projects" are dropped, and words in `"double quotes"` stay together as a phrase. Punctuation can't break the query.
+- A question is split into concepts: a phrase in `"double quotes"`, a group of words that mean the same thing (below), or a single content word. Question words such as "which" or "projects" are dropped. Punctuation can't break the query.
+- **Ranking** matches activities that mention ANY concept; ones that mention more of them, and rarer ones, rank higher.
+- **Counting** (`kb.search.count`, printed above the hits) counts the activities that mention EVERY concept. Use it for "N activities mention X", never the number of ranked hits.
+
+### Synonyms
+
+[`kb/synonyms.py`](../kb/synonyms.py) lists groups of words that mean the same thing: English, French and the sector's abbreviations. When a question uses one member, search also looks for the others:
+
+| The question says | Search also finds |
+|---|---|
+| school meals | school feeding, repas scolaires, alimentation scolaire, cantines scolaires |
+| food assistance for assets | FFA, food for work, cash for work, asset creation, ACL, création d'actifs |
+| pregnant and lactating women | PLW, PLW/G, nursing mothers, femmes enceintes et allaitantes |
+| safety nets | social protection, protection sociale, filets de sécurité |
+
+It is a plain list so anyone can check or extend it. A word that also means something unrelated (French "bons", "genre") is left out. Change it, then rerun both evaluations.
 
 ## What is searched
 
@@ -63,58 +81,53 @@ Words are matched by stem ("vouchers" finds "voucher") and without accents ("sec
 - **Who judged them:** drafts by Claude, to be checked by Devansh, as with the held-out hunger sample.
 - **Patterns alone weren't enough:** they missed several relevant WFP nutrition records, which is why the codes were also used.
 
-Baseline on 17 November 2026, with each question's country filter applied:
+There are two question sets:
+- **Development** ([`kb/eval_questions.json`](../kb/eval_questions.json), 12 questions): the weak spots found here guided the synonym list, so its scores are optimistic.
+- **Test** ([`kb/eval_questions_test.json`](../kb/eval_questions_test.json), 5 questions, written 2 December 2026): written and judged before any change to search, on topics the development set doesn't cover (floods, savings groups, safety nets, displaced people in Yemen, farmers' market access). Synonyms were written after, by the same drafter, so the test is not fully blind. A teammate writing new questions would be a cleaner check.
 
-| Kind | Questions | P@10 | R@20 | MRR |
+Results on the 439 pipeline activities, each question's country filter applied:
+
+| Set | Search | P@10 | R@20 | MRR |
 |---|---|---|---|---|
-| Topic | 5 | 0.76 | 0.53 | 1.00 |
-| Topic + country | 4 | 0.75 | 0.82 | 0.88 |
-| Organisation (ECHO) | 1 | 1.00 | 0.61 | 1.00 |
-| Cross-language | 2 | 0.25 | 0.50 | 0.17 |
-| **All** | **12** | **0.69** | **0.63** | **0.82** |
+| Development (12) | words only (Milestone 1) | 0.69 | 0.63 | 0.82 |
+| Development (12) | with synonyms | 0.77 | 0.70 | 1.00 |
+| **Test (5)** | words only | **0.70** | **0.67** | **1.00** |
+| **Test (5)** | with synonyms | **0.66** | **0.74** | **0.90** |
 
-P@10 is the share of the top 10 that is relevant. R@20 is the share of relevant activities found in the top 20. MRR is the average of 1 / rank of the first relevant hit. Without country filters, the overall P@10 drops to 0.62.
+P@10 is the share of the top 10 that is relevant. R@20 is the share of relevant activities found in the top 20. MRR is the average of 1 / rank of the first relevant hit.
 
-What the baseline shows:
-- **English keywords miss French records.** "School meals in Haiti" finds none of its 4 activities, because they are WFP records in French ("repas scolaires").
-  - The Lebanon question only reaches full recall because the country filter leaves 12 activities.
-- **Jargon hides relevant activities.** "Communities building assets for food or cash" finds 33% of 39, because many records say "FFA", "ACL" or "cash for work".
-- **Different words for the same group.** Pregnant and breastfeeding women appear as "PLW/G", "PLWG", "nursing mothers" and "femmes enceintes ou allaitantes".
+What the numbers show:
+- **On new questions, synonyms find more of the right activities (recall +7 points) and the top 10 is slightly less precise (−4 points).** Two test questions improved, two didn't change, and one got worse: "Helping small farmers and cooperatives sell their produce" ranks general smallholder projects above market ones.
+- **Cross-language improved but isn't solved.** "School meals" now finds WFP's "repas scolaires" records, but the Haiti ones say "repas nutritifs ... d'âge scolaire", which no phrase matches.
+- **Jargon is partly solved.** "Food assistance for assets" now finds FFA records, but "communities building or repairing assets" matches no synonym, so it isn't expanded.
 
-These are the cases to measure embedding search on in Milestone 3.
+Embedding search (Milestone 3) should be measured on the same two sets.
 
 To keep the evaluation honest:
-- Change the search, then rerun `python -m kb.evaluate`, and report both numbers.
-- If you tune on these 12 questions, write a fresh set before claiming an improvement.
+- Change the search, then rerun both sets and report every number.
+- Don't tune on the test set. When it has been used to choose a change, write a new one.
 
 ## How it fits the team's work
 
-The KB is one more tool for the query router on `retrieval-schema-integration` (PR #8: Alex's retrieval tools, George's templates and `src/ask.py`), not a separate system:
+The KB is one tool of the query engine behind the website (George's `george-atlas-web` branch: `src/ask.py`, `src/tools/`, `web/`), not a separate system:
 
-| Router tools | Answer | Example |
+| Engine tools | Answer | Example |
 |---|---|---|
 | Cypher templates (George) | counts, dates | "How many WFP activities target Yemen?" |
 | Retrieval tools (Alex) | lists, funders, money | "Top funders into Somalia" |
 | **`kb_search` (this)** | **what projects do** | "Which projects provide school meals in Yemen?" |
 
-[`kb/tool.py`](../kb/tool.py) follows the router's conventions without importing its code:
-- **Catalogue entry:** the same `{fn, description, params}` format, so the model sees `kb_search` next to the other tools.
-- **Results:** `{key, value, evidence}` rows, with key = IATI identifier and value = title.
-- **Evidence:** `nodes_activities.csv:row:N` source IDs, the same ones Alex's loader puts on Activity nodes and the format `src/tools/contract.py` checks.
-- **Bad arguments** raise `ValueError`, which the router reports as `ToolError`.
-
-**Wiring it in** is the 11-line change in [`kb/router_wiring.patch`](../kb/router_wiring.patch), to `src/tools/adapter.py`. It was tested on 17 November 2026 in a scratch copy of PR #8 with this branch merged in:
-- The merge was clean.
-- All tests passed: 155 in `tests/` (theirs and ours) plus 29 in `retrieval/tests` and `benchmark`.
-- `run_any(None, "kb_search", {...})` returned rows that the contract's checks accept, and the cited rows were the right activities.
-- `kb_search` appeared in `catalog_all()` and in `ask.build_system()`.
-
-Two things for whoever applies it:
-- **Build the KB from the same CSVs as the graph** the router uses. Row numbers differ between the pinned snapshot (505 activities) and the current pipeline output (439). For the benchmark snapshot, use `python -m kb.build --graph-dir benchmark/snapshot`.
-- **Adding a tool changes the router's prompt.** The frozen held-out score in PR #8 then no longer describes the router, so rerun or label it before quoting numbers.
+How it is wired (on `george-atlas-web`):
+- **The planner** sees `kb_search` last in its catalogue, with a fixed neutral description (`NEUTRAL_DESCRIPTION` in `src/tools/adapter.py`). Changing [`kb/tool.py`](../kb/tool.py) or the synonyms doesn't change the planner's prompt.
+- **Results** are `{key, value, evidence}` rows: IATI identifier, title, and `nodes_activities.csv:row:N`, which `src/tools/contract.py` checks against the snapshot.
+- **Guards:** the engine only reads a KB built from `benchmark/snapshot` (the 505-activity snapshot loaded into Neo4j), refuses `kb_search` for counts or money, and answers a topic list with no hits as "no match", not zero.
+- **The website** shows the hits as a list, with one sentence built from `kb.search.count`: "N activities match the keyword search for X; the list below shows 10." When fewer activities mention every part than the list shows, it says "N activities mention every part of … ; the list below shows the 10 closest matches." The topic clarify ("Keyword search … finds N activities that mention it") uses the same count.
+- **Docker** builds the KB from the snapshot at image build time (`fa26/Dockerfile`), so the deployed site needs no extra step.
+- `raw.concepts` in each `kb_search` result lists what was searched, synonyms included, and `raw.mention_all` gives the count.
 
 ## Known limitations
 
 - Many WFP donors are named in French ("Etats-Unis", "Allemagne"), so "United States" does not find them.
 - WFP's EU funding appears only on transactions, which are not in the KB yet. The ECHO question covers Oxfam GB only.
-- The KB is rebuilt from scratch each time (it takes under a second). It is not updated in place.
+- The KB is rebuilt from scratch each time (0.03 s for 505 activities). Search takes about 1 ms. It is not updated in place.
+- The website's KB is built from the 505-activity benchmark snapshot, not from the current 439-activity pipeline output, so the two can list different activities. Rebuild both from the same CSVs as the graph.

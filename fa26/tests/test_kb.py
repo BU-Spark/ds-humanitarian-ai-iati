@@ -154,3 +154,58 @@ def test_tool_caps_limit_and_ignores_empty_optionals(kb):
 def test_catalog_line_matches_router_format():
     line = tool.catalog_line()
     assert line.startswith("- kb_search(query: text, country?: text, publisher?: enum=")
+
+
+# ------------------------------------------- synonyms and counting (Milestone 1b) --
+from pathlib import Path
+
+from kb.synonyms import GROUPS
+
+SNAPSHOT = Path(__file__).resolve().parents[1] / "benchmark" / "snapshot"
+
+
+def test_synonym_groups_are_well_formed():
+    seen = {}
+    for i, group in enumerate(GROUPS):
+        assert len(group) >= 2, group
+        for member in group:
+            key = search._plain(member)
+            assert key.strip() and '"' not in key, member
+            assert seen.setdefault(key, i) == i, f"{member!r} is in two groups"
+
+
+def test_concepts_expand_to_french_and_abbreviations():
+    parts = search.concepts("School meals in Haiti")
+    assert "repas scolaires" in parts[0] and parts[1:] == [["haiti"]]
+    ffa = search.concepts("food assistance for assets")
+    assert len(ffa) == 1 and "FFA" in ffa[0]          # longest member wins, as one concept
+    assert search.concepts("School meals in Haiti", expand=False) == [["school"], ["meals"], ["haiti"]]
+
+
+def test_count_needs_every_concept(kb):
+    ids = lambda q: {h["iati_identifier"] for h in search.search(q, limit=10_000, kb_path=kb)}
+    both = ids("hunger") & ids("malnutrition")
+    assert search.count("hunger malnutrition", kb_path=kb) == len(both)
+    assert search.count("food", kb_path=kb) == len(ids("food"))      # one concept: same as search
+    assert search.count("which projects are there?", kb_path=kb) == 0
+    assert search.count("food", country="SS", kb_path=kb) == 1
+
+
+def test_tool_reports_what_it_searched(kb):
+    raw = tool.run({"query": "hunger malnutrition"}, kb_path=kb)["raw"]
+    assert any("faim" in alts for alts in raw["concepts"])
+    assert raw["mention_all"] == search.count("hunger malnutrition", kb_path=kb)
+
+
+@pytest.mark.skipif(not SNAPSHOT.exists(), reason="benchmark snapshot not in this checkout")
+def test_snapshot_counts_and_french_records(tmp_path):
+    # the KB the website uses (Dockerfile builds it from benchmark/snapshot)
+    snap = build.build(SNAPSHOT, tmp_path / "kb_snapshot.sqlite")
+    q = "food assistance for assets"
+    any_word = len(search.search(q, limit=10_000, kb_path=snap, expand=False))
+    assert any_word > 300                         # 'food' alone is in most records
+    assert 0 < search.count(q, kb_path=snap) < 60  # activities that mention FFA in some form
+    french = [h for h in search.search("school meals", limit=50, kb_path=snap)
+              if "repas scolaires" in h["title"].lower()]
+    assert french and not [h for h in search.search("school meals", limit=50, kb_path=snap, expand=False)
+                           if "repas scolaires" in h["title"].lower()]

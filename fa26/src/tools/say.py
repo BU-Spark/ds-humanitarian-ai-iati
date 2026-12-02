@@ -74,8 +74,12 @@ def sentence(tool, args, facts: dict, list_total=None) -> str | None:
     if tool in LIST_TOOLS:
         n = len(items)
         if tool == "kb_search" and list_total is not None:
-            t = max(int(list_total), n)
-            return f"{t:,} {'activity matches' if t == 1 else 'activities match'} the {ph}; the list below shows {n}."
+            t = int(list_total)
+            if t >= n:
+                return f"{t:,} {'activity matches' if t == 1 else 'activities match'} the {ph}; the list below shows {n}."
+            # the ranked list also holds activities that match only part of the query
+            return (f"{t:,} {'activity mentions' if t == 1 else 'activities mention'} every part of the {ph}; "
+                    f"the list below shows the {n} closest matches.")
         return f"The list below shows {n} {'activity' if n == 1 else 'activities'} for the {ph}."
     money = tool in MONEY_TOOLS
     if len(items) == 1:

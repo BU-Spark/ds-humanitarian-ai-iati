@@ -15,12 +15,13 @@ project content; counts and money stay with the Cypher templates and
 retrieval tools. Bad arguments raise ValueError (the router's ToolError is
 a ValueError).
 
-Wiring it into the router is three lines in src/tools/adapter.py; see
-docs/knowledge-base.md.
+Wired into the router in src/tools/adapter.py (kb_search). For "how many
+activities mention X", use kb.search.count (every part of the query), not
+the number of ranked hits.
 """
 from config import KB_PATH, PUBLISHERS
 
-from kb.search import CONFIDENCE_ORDER, search
+from kb.search import CONFIDENCE_ORDER, concepts, count, search
 
 NAME = "kb_search"
 TOOL = {
@@ -90,10 +91,17 @@ def run(args, kb_path=KB_PATH):
                   params.get("min_confidence"), params["limit"], kb_path)
     rows = [{"key": h["iati_identifier"], "value": h["title"], "evidence": [h["source_id"]]}
             for h in hits]
-    coverage = ("keyword search over activity text (BM25); ranked, not exhaustive: an empty "
-                "or short result does not mean no such activities exist")
+    coverage = ("keyword search over activity text (BM25), with English, French and abbreviation "
+                "synonyms (kb/synonyms.py); ranked, not exhaustive: an empty or short result does "
+                "not mean no such activities exist")
     raw = {"rows": [{k: h[k] for k in ("rank", "iati_identifier", "title", "publisher",
                                        "countries", "confidence", "score", "snippet")}
-                    for h in hits]}
+                    for h in hits],
+           # what was searched: one list of alternatives per part of the query
+           "concepts": concepts(params["query"]),
+           # activities that mention every part (any alternative), same filters;
+           # none can when nothing matches even one part
+           "mention_all": count(params["query"], params.get("country"), params.get("publisher"),
+                                params.get("min_confidence"), kb_path) if hits else 0}
     return {"tool": NAME, "params": params, "measure": None, "cypher": "",
             "rows": rows, "coverage": coverage, "raw": raw}
