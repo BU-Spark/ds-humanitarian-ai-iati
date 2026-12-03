@@ -133,7 +133,6 @@ def globe():
 
 EXAMPLES = {  # benchmark question -> offline rule with the template's arguments
     "Q12": lambda a: tx_total(**a),
-    "Q10": lambda a: tx_total(**a),
     "V2Q059": lambda a: tx_total(**a),
     "Q01": lambda a: per_publisher_count(),
     "V2Q001": lambda a: count_all(),

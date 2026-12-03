@@ -252,8 +252,9 @@ document.querySelectorAll('.reveal').forEach(n=>ob.observe(n));
 /* ---------- ask ---------- */
 const form=document.getElementById('askform'),inp=document.getElementById('askin'),msg=document.getElementById('askmsg');
 const EX=D.examples||{};const exampleId=EX.Q12?'Q12':Object.keys(EX)[0];
-let liveOK=false;
+let liveOK=false,metaDone=null;
 async function submitAsk(q){if(!q)return;
+  if(!liveOK&&metaDone){msg.textContent='Connecting…';await metaDone;msg.textContent='';}   /* wait for the service check (W12) */
   if(!liveOK){msg.textContent='Live questions are available when the answer service is connected. Showing a benchmark example.';
     const hit=Object.values(EX).find(e=>e.answer.question.toLowerCase()===q.toLowerCase());renderAll(hit||EX[exampleId]);document.getElementById('live').scrollIntoView();return;}
   msg.textContent='Thinking…';form.classList.add('busy');
@@ -267,7 +268,7 @@ inp.addEventListener('focus',()=>{if(typing){typing=false;inp.value='';}});
   (function step(){if(!typing)return;const q=qs[i];if(!del){j++;inp.value=q.slice(0,j);if(j===q.length){del=true;return setTimeout(step,2200);}}
     else{j-=3;inp.value=q.slice(0,Math.max(j,0));if(j<=0){del=false;j=0;i=(i+1)%qs.length;}}setTimeout(step,del?14:36);})();})();
 
-API.meta().then(m=>{liveOK=true;const l=document.getElementById('srcLabel');if(l&&m.dataset)l.textContent=`Data: ${m.dataset.label}${m.dataset.activities?', '+fmtN(m.dataset.activities)+' activities':''}`;}).catch(()=>{liveOK=false;});
+metaDone=API.meta().then(m=>{liveOK=true;const l=document.getElementById('srcLabel');if(l&&m.dataset)l.textContent=`Data: ${m.dataset.label}${m.dataset.activities?', '+fmtN(m.dataset.activities)+' activities':''}`;}).catch(()=>{liveOK=false;});
 document.getElementById('exrow').innerHTML=Object.entries(EX).map(([id,e])=>`<button data-ex="${X(id)}">${X(e.answer.question.length>46?e.answer.question.slice(0,45)+'…':e.answer.question)}</button>`).join('');
 document.querySelectorAll('#exrow button').forEach(b=>b.onclick=()=>renderAll(EX[b.dataset.ex]));
 renderAll(EX[exampleId]);

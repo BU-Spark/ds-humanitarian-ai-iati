@@ -78,7 +78,7 @@ class GraphCheck(unittest.TestCase):
         self.assertTrue(dataset.check_graph(self.run_cypher_with(m["snapshot_id"], want_n), SNAP)["ok"])
         self.assertFalse(dataset.check_graph(self.run_cypher_with("f" * 64, want_n), SNAP)["ok"])
         self.assertFalse(dataset.check_graph(self.run_cypher_with(m["snapshot_id"], 1), SNAP)["ok"])    # partial load
-        self.assertTrue(dataset.check_graph(self.run_cypher_with(None, want_n), SNAP)["ok"])          # count fallback
+        self.assertIsNone(dataset.check_graph(self.run_cypher_with(None, want_n), SNAP)["ok"])        # unverified (D1)
         self.assertFalse(dataset.check_graph(self.run_cypher_with(None, want_n + 1), SNAP)["ok"])
 
         def down(q, p=None):

@@ -23,6 +23,8 @@ import csv
 import json
 import os
 import re
+import secrets
+import threading
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -661,6 +663,7 @@ class Engine:
         self.snapshot_dir = Path(snapshot_dir)
         self._rows: dict[str, list[dict]] = {}
         self._n = 0
+        self._n_lock = threading.Lock()
         self._dataset_check = None
 
     def dataset_check(self, refresh: bool = False) -> dict:
@@ -679,8 +682,10 @@ class Engine:
         frame (tools/qframe.py) is built from them, never from a model rewrite; default: the question itself."""
         if route not in ROUTES:
             raise ValueError(f"route {route!r} is not enabled; open routes: {list(ROUTES)}")
-        self._n += 1
-        qid = qid or f"ASK{self._n:04d}"
+        with self._n_lock:                 # concurrent requests never share an answer id (review W14)
+            self._n += 1
+            n = self._n
+        qid = qid or f"ASK{n:04d}-{secrets.token_hex(2)}"
         t0 = time.time()
         try:
             st = self.router.invoke({"qid": qid, "question": question, "contract": contract or "", "value_type": value_type or "auto",
@@ -718,6 +723,7 @@ class Engine:
                "no_match": bool(status == "answer" and (st.get("no_match") or st.get("kb_no_match"))),
                "coverage_note": st.get("coverage_note") if status == "answer" else None,
                "list_truncated": bool(status == "answer" and st.get("list_truncated")),
+               "exec_params": st.get("exec_params"),         # internal: the retrieval tool's resolved parameters
                "unavailable": "database" if st.get("db_unavailable") else st.get("unavailable_kind"),
                "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
                                 if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,

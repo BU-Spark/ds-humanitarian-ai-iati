@@ -49,7 +49,7 @@ for p in (WEB, FA26 / "src"):
 
 from views import build_views  # noqa: E402
 from suggest import pick as pick_suggestions  # noqa: E402
-from threads import CHANGE_FILLS, REASON_SLOT, ThreadStore, confirm_offered, confirm_reply, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
+from threads import CHANGE_FILLS, CLARIFY_QUESTIONS, REASON_SLOT, ThreadStore, next_missing_slot, confirm_offered, confirm_reply, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
 
 import dataset  # noqa: E402
 GRAPH_DIR = dataset.DATASET_DIR                       # IATI_DATASET_DIR, else benchmark/snapshot
@@ -67,7 +67,7 @@ DEFAULT_MODEL = os.environ.get("IATI_ASK_MODEL", "anthropic/claude-sonnet-4-6")
 OPEN_MODELS = ("default",)   # the compare view (other models, other routes) is locked
 MAX_QUESTION = 500
 
-app = FastAPI(title="IATI Atlas", docs_url=None, redoc_url=None)
+app = FastAPI(title="IATI Atlas", docs_url=None, redoc_url=None, openapi_url=None)
 _engine = None
 _lock = threading.Lock()
 _AUTH = os.environ.get("IATI_BASIC_AUTH") or ""
@@ -96,6 +96,10 @@ def engine():
         if _engine is None:
             from ask import Engine
             _engine = Engine(model=DEFAULT_MODEL, snapshot_dir=GRAPH_DIR)
+            try:
+                dataset.manifest(GRAPH_DIR)          # a tampered or broken pinned dataset fails closed (review D2)
+            except FileNotFoundError:
+                pass                                 # an unpinned directory: allowed, /api/meta says so
             try:
                 chk = _engine.dataset_check()
             except Exception as e:    # unpinned directory: no manifest to compare with
@@ -158,12 +162,19 @@ def ask(body: AskIn, request: Request, response: Response):
     except Exception as e:  # e.g. missing model credentials: log the kind, never the values; the page gets plain words
         print(f"engine unavailable: {type(e).__name__}", flush=True)
         raise HTTPException(503, "The answer service is not available right now. Please try again in a minute.")
+    if eng.dataset_check().get("ok") is False:
+        # Neo4j holds a different dataset than the evidence rows: answers would cite the wrong rows (review D2)
+        raise HTTPException(503, "The data service is being updated. Please try again in a few minutes.")
     sid = session_of(request, response)
-    question = body.question.strip()
+    import unicodedata
+    question = "".join(c for c in body.question if unicodedata.category(c) != "Cf").strip()   # zero-width marks (W11)
     typed = question                                           # shown in the page as the user wrote it
     if not question:
         raise HTTPException(422, "Please type a question.")
+    if not THREADS.allow(sid):
+        raise HTTPException(429, "Too many questions in a short time. Please wait a few minutes and try again.")
     thread = THREADS.get(body.thread_id, sid) if body.thread_id else None
+    reset = bool(body.thread_id) and thread is None            # the conversation expired or is unknown (W3)
     if thread is None:
         tid, thread = THREADS.create(sid)
     else:
@@ -185,11 +196,15 @@ def ask(body: AskIn, request: Request, response: Response):
             return confirm_turn(thread, tid, question, kind[0], target, response)
         if kind:                                               # "not quite, for Mali": the rest is the follow-up
             question = kind[1]
+            # the follow-up refines the answer the user rejected, not whatever came last (W9)
+            history = [t["standalone"] for t in data_turns if t is not target] + [target["standalone"]]
     standalone, rw_usage = question, {"in": 0, "out": 0}
     last = thread["turns"][-1] if thread["turns"] else None
     slots = composed = None
     if last and last["answer"].get("status") == "clarify":
         asked = [REASON_SLOT[r] for r in last["answer"].get("reasons") or [] if r in REASON_SLOT]
+        if asked:   # a detail given earlier in this clarify may also be corrected ("In GBP" after "In USD")
+            asked += [k for k in (thread.get("slots") or {}) if k not in asked]
         slots = parse_slots(question, asked) if asked else None
     with THREADS._lock:  # one request at a time changes a thread's clarify state
         if slots:        # an answer to the clarify: merged by rule into the question being clarified (no model rewrite)
@@ -220,13 +235,25 @@ def ask(body: AskIn, request: Request, response: Response):
     answer["tokens"] = {k: answer.get("tokens", {}).get(k, 0) + rw_usage[k] for k in ("in", "out")}
     rows = eng.evidence_rows(answer, limit=None)
     views = build_views(answer, rows, eng._table)
+    answer["labels"] = fact_labels(answer)                         # readable names for fact keys (W5)
     answer["facts"] = {k: {"value": f["value"], "evidence_n": len(f["evidence"])} for k, f in answer["facts"].items()}
-    meta = {"id": tid, "standalone": standalone, "rewritten": standalone != question, "options": clarify_options(answer)}
+    answer.pop("exec_params", None)                               # internal Cypher parameters never go to the page (E6)
+    if answer.get("unavailable"):                                 # outage details stay in the server log (W7)
+        answer["error"], answer["checks"] = None, []
+    meta = {"id": tid, "standalone": standalone, "rewritten": standalone != question, "options": clarify_options(answer),
+            "reset": reset}
     if answer.get("chat"):                        # greeting / help / off-topic: example questions as buttons
         meta["options"] = [o for o in answer.get("options") or [] if isinstance(o, str)][:4]
     if answer.get("status") == "clarify":        # a question to the user; the engine's own wording stays under Details
         answer["detail"] = answer.get("explanation")
-        answer["explanation"] = phrase_clarify(answer, meta["options"])
+        nxt = next_missing_slot(answer.get("reasons"), thread.get("slots") or {})
+        if nxt:                                  # never ask again for a detail the user already gave (W4)
+            given = ", ".join(f"{k} {v}" for k, v in (thread.get("slots") or {}).items())
+            answer["reasons"] = [nxt]
+            meta["options"] = clarify_options(answer)
+            answer["explanation"] = f"Noted ({given}). {CLARIFY_QUESTIONS[nxt]}"
+        else:
+            answer["explanation"] = phrase_clarify(answer, meta["options"])
     meta["suggestions"] = pick_suggestions(answer, standalone)     # pre-run follow-ups (scripts/build_suggestions.py)
     meta["confirm"] = confirm_offered(answer)                     # "Is this what you were looking for?" under the answer
     with THREADS._lock:
@@ -235,6 +262,22 @@ def ask(body: AskIn, request: Request, response: Response):
     out = {"answer": answer, "views": views, "thread": meta}
     THREADS.add_turn(thread, {"question": question, "standalone": standalone, **out})
     return JSONResponse(out, headers={k: v for k, v in response.headers.items() if k.lower() == "set-cookie"})
+
+
+def fact_labels(answer: dict) -> dict:
+    """Readable labels for fact keys: publisher slugs as names, 'name:X' refs without the prefix, organisation refs by
+    the names the retrieval tool resolved, and a '[CUR]' suffix kept as the currency (review W5)."""
+    import re as _re
+    from tools.qframe import PUBLISHER_NAMES
+    names = dict(((answer.get("exec_params") or {}).get("names")) or {})
+    out = {}
+    for k in answer.get("facts") or {}:
+        m = _re.match(r"^(.*?)\s\[([A-Z]{3})\]$", str(k))
+        base, cur = (m.group(1), m.group(2)) if m else (str(k), None)
+        label = PUBLISHER_NAMES.get(base) or names.get(base) or (base[5:] if base.startswith("name:") else None)
+        if label or cur:
+            out[k] = (label or base) + (f" ({cur})" if cur else "")
+    return out
 
 
 def confirm_turn(thread, tid, question, kind, answered, response):
@@ -289,4 +332,6 @@ app.mount("/", StaticFiles(directory=STATIC), name="static")
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8080")))
+    # behind Railway's proxy: trust X-Forwarded-Proto so the session cookie is Secure on HTTPS (review W8)
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8080")),
+                proxy_headers=True, forwarded_allow_ips="*")

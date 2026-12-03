@@ -439,8 +439,9 @@ const ob=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.targe
 document.querySelectorAll('.reveal').forEach(n=>ob.observe(n));
 const form=document.getElementById('askform'),inp=document.getElementById('askin'),msg=document.getElementById('askmsg');
 const EX=D.examples||{};const exampleId=EX.Q12?'Q12':Object.keys(EX)[0];
-let liveOK=false;
+let liveOK=false,metaDone=null;
 async function submitAsk(q){if(!q)return;
+  if(!liveOK&&metaDone){msg.textContent='Connecting…';await metaDone;msg.textContent='';}   /* wait for the service check (W12) */
   if(!liveOK){msg.textContent='Live questions are available when the answer service is connected. Showing a benchmark example.';
     const hit=Object.values(EX).find(e=>e.answer.question.toLowerCase()===q.toLowerCase());renderAll(hit||EX[exampleId]);document.getElementById('live').scrollIntoView();return;}
   typing=false;enterThread(true);followUp(q);return;
@@ -455,7 +456,7 @@ inp.addEventListener('focus',()=>{if(typing){typing=false;inp.value='';}});
   (function step(){if(!typing)return;const q=qs[i];if(!del){j++;inp.value=q.slice(0,j);if(j===q.length){del=true;return setTimeout(step,2200);}}
     else{j-=3;inp.value=q.slice(0,Math.max(j,0));if(j<=0){del=false;j=0;i=(i+1)%qs.length;}}setTimeout(step,del?14:36);})();})();
 
-API.meta().then(m=>{liveOK=true;const l=document.getElementById('srcLabel');if(l&&m.dataset)l.textContent=`Data: ${m.dataset.label}${m.dataset.activities?', '+fmtN(m.dataset.activities)+' activities':''}`;}).catch(()=>{liveOK=false;});
+metaDone=API.meta().then(m=>{liveOK=true;const l=document.getElementById('srcLabel');if(l&&m.dataset)l.textContent=`Data: ${m.dataset.label}${m.dataset.activities?', '+fmtN(m.dataset.activities)+' activities':''}`;}).catch(()=>{liveOK=false;});
 document.getElementById('exrow').innerHTML=Object.entries(EX).map(([id,e])=>`<button data-ex="${X(id)}">${X(e.answer.question.length>46?e.answer.question.slice(0,45)+'…':e.answer.question)}</button>`).join('');
 document.querySelectorAll('#exrow button').forEach(b=>b.onclick=()=>renderAll(EX[b.dataset.ex]));
 renderAll(EX[exampleId]);
@@ -583,7 +584,11 @@ let TURNS = [];
 const ask = async (question, thread_id, extra) => {
   const r = await fetch(API.url('/api/ask'), {method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',
     body: JSON.stringify({question, thread_id: thread_id || null, ...(extra || {})})});
-  if (!r.ok) { let m = 'HTTP ' + r.status; try { const d = (await r.json()).detail; if (typeof d === 'string') m = d; } catch (e) {} throw Object.assign(new Error(m), {status: r.status}); }
+  if (!r.ok) {
+    let m = r.status >= 500 ? (r.status === 503 ? '' : INTERNAL_MSG) : 'That question could not be sent. Please shorten or rephrase it.';
+    try { const d = (await r.json()).detail; if (typeof d === 'string') m = d; } catch (e) {}
+    throw Object.assign(new Error(m || SERVICE_MSG), {status: r.status});
+  }
   return r.json();
 };
 function enterThread(push) {
@@ -603,13 +608,16 @@ function leaveThread() {          /* leaving a thread pushes an entry (NAV-2): B
 const fmtVal = v => /^-?\d+(\.\d+)?$/.test(String(v ?? '')) ? Number(v).toLocaleString('en-US', {minimumFractionDigits: String(v).includes('.') ? 2 : 0, maximumFractionDigits: 2}) : (v ?? '');
 const LIST_TOOLS = ['kb_search', 'rt_activities'];        // one fact per activity: key = identifier, value = title or publisher
 const isList = a => LIST_TOOLS.includes(a.tool);
-const fmtFact = (k, f, raw) => {
+const fmtFact = (k, f, raw, labels) => {
   f = f || {}; const n = Number.isFinite(f.evidence_n) ? f.evidence_n : null;
-  return `<div class="tf"><span>${esc(k)}</span><b>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n == null ? '' : `<em>${n} source row${n === 1 ? '' : 's'}</em>`}</div>`;
+  const lab = labels && typeof labels[k] === 'string' ? labels[k] : k;     // readable names for refs and slugs (W5)
+  return `<div class="tf"><span title="${esc(k)}">${esc(lab)}</span><b>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n == null ? '' : `<em>${n} source row${n === 1 ? '' : 's'}</em>`}</div>`;
 };
 /* a failed request: our own 4xx messages are plain words; anything else (5xx, network) gets one fixed sentence */
 const SERVICE_MSG = 'The answer service is not reachable right now. Please try again in a minute.';
-const serviceMsg = err => (err && err.status >= 400 && err.status < 500 && err.message) ? err.message : SERVICE_MSG;
+const INTERNAL_MSG = 'Something went wrong on our side while answering. Please try again.';
+/* our own messages (4xx, and 5xx with a plain detail) are shown as written; a network failure gets the fixed sentence */
+const serviceMsg = err => (err && err.status && err.message) ? err.message : SERVICE_MSG;
 const STATUS_TXT = {answer: 'Answered · evidence checked', clarify: 'Needs one detail', abstain: 'Outside what the data covers'};
 /* turn kinds: failed (no facts with an error), no match (an answer with no facts, no error and an explanation),
    topic_scope clarify (no data field for the topic), regular answer / clarify / abstain */
@@ -639,7 +647,7 @@ function turnHtml(res) {
   if (k === 'answer') {
     if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
     const shown = facts.slice(0, isList(a) ? 10 : 6);
-    body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a))).join('')}</div>`;
+    body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a), a.labels)).join('')}</div>`;
     const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);
     if (a.list_truncated) body += `<p class="tmore">Showing the first ${shown.length}; more may match. Ask to narrow down.</p>`;
     else if (total > shown.length) body += `<p class="tmore">Showing ${shown.length} of ${total.toLocaleString('en-US')}; ask to narrow down.</p>`;
@@ -698,6 +706,11 @@ async function followUp(q, extra) {
     pend.remove();
     if (NAV.base !== 'thread' || NAV.thread !== startedIn) return;     // user navigated away; the server keeps the turn
     const tid = res.thread && res.thread.id;
+    if (res.thread && res.thread.reset && TURNS.length) {     // the server no longer had this conversation (W3)
+      const note = document.createElement('div'); note.className = 'turn expired';
+      note.innerHTML = `<p class="texpl">Earlier turns in this conversation expired, so this question was answered on its own. If it refers to an earlier question, please ask it in full.</p>`;
+      turnsEl.appendChild(note);
+    }
     if (tid && NAV.thread !== tid) { NAV.thread = tid; history.replaceState({base: 'thread', t: tid}, '', '/t/' + tid); }
     addTurn(res);
     const act = res.thread && res.thread.action;

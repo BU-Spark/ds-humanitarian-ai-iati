@@ -22,6 +22,9 @@ from collections import OrderedDict
 
 MAX_THREADS = 500          # least recently used threads are dropped beyond this
 MAX_TURNS = 12             # turns kept per thread; older ones are dropped
+THREAD_TTL_S = 24 * 3600   # a thread unused for this long expires (NAV: "Earlier turns expired")
+MAX_THREADS_PER_SESSION = 20   # one browser session cannot evict everyone else's threads
+RATE_WINDOW_S, RATE_MAX = 600, 60   # at most RATE_MAX questions per session per window (each may cost model calls)
 HISTORY_FOR_REWRITE = 3    # standalone questions passed to the rewrite
 
 REWRITE_SYSTEM = """You rewrite an elliptical follow-up into ONE standalone question about IATI humanitarian aid data.
@@ -35,12 +38,21 @@ earlier question it answers. Reply with JSON only: {"standalone": "..."}"""
 # Only follow-ups that lean on an earlier turn are rewritten; a question that stands on its own is asked as typed.
 # This is a fixed rule, not a model judgement: the rewrite must never remove an ambiguity the engine should ask about.
 _LEAD = re.compile(r"^\s*(and|but|also|what about|how about|same|only|just|i mean|in|for|from|during|by|compare|vs\.?|versus|then)\b", re.I)
-_PRON = re.compile(r"\b(they|them|their|theirs|it|its|that one|those|these|the same|this one|that)\b", re.I)
+_PRON = re.compile(r"\b(they|them|their|theirs|it|its|that one|those|these|the same|this one)\b|"
+                   r"(?:^|\b(?:of|for|in|about|from|to|with|on)\s+)that\b(?!\s+\w+ed\b)", re.I)
+_LEAD_SHORT = re.compile(r"^\s*(in|for|from|during|by)\b", re.I)
 
 
 def needs_rewrite(follow_up: str) -> bool:
+    """Only follow-ups that lean on an earlier turn. 'that' counts as a pronoun only after a preposition or at the
+    start ('for that', 'that one'), never as a relative ('activities that started'); a leading 'in' / 'for' counts only
+    in a short follow-up ('in 2021?', 'for WFP'), not in a question with its own subject (review W10)."""
     q = follow_up.strip()
-    return bool(_LEAD.match(q) or _PRON.search(q) or len(q.split()) <= 3)
+    n = len(q.split())
+    lead = _LEAD.match(q)
+    if lead and _LEAD_SHORT.match(q) and n > 6:
+        lead = None
+    return bool(lead or _PRON.search(q) or n <= 3)
 
 # Options shown as buttons when the engine asks back. Tapping one sends it as the next turn,
 # and the rewrite merges it into the earlier question.
@@ -176,6 +188,18 @@ _NAMES = {"oxfam gb": ("organisation", "Oxfam GB"), "oxfam america": ("organisat
 _FILLER = re.compile(r"\b(i mean|i meant|we mean|mean|meant|please|pls|the|in|only|use|using|just|ok|okay|yes|sure|for|"
                      r"of|amounts?|currency|period|dates?|years?|measure|transactions?|across|all|time|any|every)\b", re.I)
 _NEGATION = re.compile(r"\b(no|not|without|except|instead|rather)\b", re.I)
+SLOT_REASON = {"measure": "funding_scope", "currency": "CURRENCY_BASIS_REQUIRED", "period": "PERIOD_REQUIRED"}
+
+
+def next_missing_slot(reasons, filled: dict):
+    """The engine asked for a slot the user already gave (review W4): the next money detail still missing, as a
+    reason code, or None. Order: measure, currency, period."""
+    asked = [REASON_SLOT.get(r) for r in reasons or []]
+    if not any(a and a in filled for a in asked):
+        return None
+    return next((SLOT_REASON[s] for s in ("measure", "currency", "period") if s not in filled), None)
+
+
 REASON_SLOT = {"funding_scope": "measure", "FUNDING_DEFINITION_REQUIRED": "measure", "CURRENCY_BASIS_REQUIRED": "currency",
                "PERIOD_REQUIRED": "period", "organisation_scope": "organisation", "country_scope": "country"}
 
@@ -282,6 +306,8 @@ def confirm_reply(text: str):
         return ("refine", m.group(1).strip(" ,.;:-"))
     if _DISMISS.match(t):
         return ("dismiss", None)
+    if re.match(r"(?i)^no\.?\s*of\b", t):
+        return None                           # "No. of WFP activities in Mali?" is a new question, not a refusal (W9)
     m = _NO.match(t)
     if m:
         rest = m.group(1).strip(" ,.;:-")
@@ -301,6 +327,7 @@ CHANGE_FILLS = [{"label": "A different country", "fill": "and in "},
 class ThreadStore:
     def __init__(self, max_threads: int = MAX_THREADS):
         self._t: OrderedDict[str, dict] = OrderedDict()
+        self._hits: dict[str, list] = {}
         self._lock = threading.Lock()
         self.max_threads = max_threads
 
@@ -308,22 +335,48 @@ class ThreadStore:
     def new_id() -> str:
         return secrets.token_urlsafe(9)
 
+    def _sweep(self, now):
+        for k in [k for k, t in self._t.items() if now - t.get("used", t["created"]) > THREAD_TTL_S]:
+            del self._t[k]
+
     def get(self, thread_id: str | None, session: str) -> dict | None:
         with self._lock:
+            self._sweep(time.time())
             t = self._t.get(thread_id or "")
             if t is None or not secrets.compare_digest(t["session"], session):
                 return None
+            t["used"] = time.time()
             self._t.move_to_end(thread_id)
             return t
 
     def create(self, session: str) -> tuple[str, dict]:
         tid = self.new_id()
-        t = {"session": session, "created": time.time(), "turns": []}
+        now = time.time()
+        t = {"session": session, "created": now, "used": now, "turns": []}
         with self._lock:
+            self._sweep(now)
+            mine = [k for k, x in self._t.items() if x["session"] == session]
+            for k in mine[:max(0, len(mine) - MAX_THREADS_PER_SESSION + 1)]:     # this session's oldest first
+                del self._t[k]
             self._t[tid] = t
             while len(self._t) > self.max_threads:
                 self._t.popitem(last=False)
         return tid, t
+
+    def allow(self, session: str) -> bool:
+        """Simple per-session rate limit on questions (review W6)."""
+        now = time.time()
+        with self._lock:
+            hits = [x for x in self._hits.get(session, []) if now - x < RATE_WINDOW_S]
+            if len(hits) >= RATE_MAX:
+                self._hits[session] = hits
+                return False
+            hits.append(now)
+            self._hits[session] = hits
+            if len(self._hits) > 5000:
+                for k in list(self._hits)[:1000]:
+                    del self._hits[k]
+            return True
 
     def add_turn(self, t: dict, turn: dict) -> int:
         with self._lock:
@@ -332,4 +385,4 @@ class ThreadStore:
             return len(t["turns"])
 
 
-__all__ = ["ThreadStore", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose", "confirm_offered", "confirm_reply", "CHANGE_FILLS"]
+__all__ = ["ThreadStore", "next_missing_slot", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose", "confirm_offered", "confirm_reply", "CHANGE_FILLS"]

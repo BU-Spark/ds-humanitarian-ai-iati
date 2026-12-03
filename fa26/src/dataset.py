@@ -178,6 +178,9 @@ def check_graph(run_cypher, dataset_dir: Path = DATASET_DIR) -> dict:
     except Exception as e:                                   # the database is down: not a dataset mismatch
         return {"ok": None, "detail": f"database not reachable: {type(e).__name__}", "graph_snapshot_id": None,
                 "graph_activities": None}
+    if not got_id and got_n is None:
+        return {"ok": None, "detail": "the graph reports neither a snapshot id nor an activity count",
+                "graph_snapshot_id": None, "graph_activities": None}
     if got_id:
         ok = got_id == want_id and (got_n is None or got_n == want_n)
         detail = ("graph snapshot id matches the dataset" if got_id == want_id else
@@ -185,7 +188,9 @@ def check_graph(run_cypher, dataset_dir: Path = DATASET_DIR) -> dict:
         if got_id == want_id and not ok:
             detail = f"graph snapshot id matches but it has {got_n} activities, dataset has {want_n} (partial load?)"
     else:
-        ok = got_n == want_n
-        detail = (f"graph has {got_n} activities, dataset has {want_n}" + ("" if ok else " (mismatch)")
-                  + "; the loader did not record a snapshot id")
+        # no snapshot id recorded (an older loader, or a load that did not finish): a matching count is not proof
+        # (review D1), so it is "unverified" (None); a different count is a mismatch
+        ok = None if got_n == want_n else False
+        detail = (f"graph has {got_n} activities, dataset has {want_n}" + ("" if got_n == want_n else " (mismatch)")
+                  + "; the loader did not record a snapshot id, so the match is unverified")
     return {"ok": ok, "detail": detail, "graph_snapshot_id": got_id, "graph_activities": got_n}

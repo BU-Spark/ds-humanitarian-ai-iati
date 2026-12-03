@@ -48,7 +48,7 @@ KINDS = (("greeting", GREETING), ("thanks", THANKS), ("goodbye", GOODBYE), ("hel
 
 EXAMPLES = ["How many activities does each publisher have?",
             "How many activities target Somalia?",
-            "Which organisations fund activities in Yemen?",
+            "Which organisations work with both Oxfam GB and WFP?",
             "List WFP activities that mention school meals in Haiti"]
 
 def _scope_words():
