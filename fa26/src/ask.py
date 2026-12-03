@@ -70,6 +70,7 @@ def build_system(reason_codes=REASON_CODES) -> str:
     return '''You route questions about one fixed snapshot of IATI humanitarian aid data to deterministic query tools.
 Reply with ONE JSON object only:
 {"status": "answer" | "abstain" | "clarify",
+ "intent": "data" | "scope" | "greeting" | "help" | "off_topic",
  "reasons": [],                       // abstain/clarify only, from ''' + json.dumps(reason_codes) + '''
  "explanation": "one sentence",
  "tool": "<tool name>" | "free_cypher" | null,
@@ -77,6 +78,8 @@ Reply with ONE JSON object only:
  "cypher": ""}                        // only when tool == "free_cypher": one read-only query returning key, value, evidence
 
 Prefer a tool whenever one matches the question exactly; use free_cypher only when no tool fits.
+Questions about what this dataset covers (its countries, publishers, years, total activities or transactions) use dataset_scope.
+Greetings and small talk, questions about how to use this assistant, and requests unrelated to aid data: status abstain, tool null, intent greeting, help or off_topic.
 For "how many activities ..." with any combination of conditions use count_activities (set only the filters the question states);
 for counts of transactions, organisations or locations use count_transactions / count_organisations / count_locations; for earliest/latest dates use date_extreme.
 Single-value answers must be keyed exactly: count (a count), total (a monetary amount), date (a date); per-currency amounts use currency codes as keys.
@@ -120,6 +123,15 @@ def _plan_objects(text):
     return out
 
 
+INTENTS = ("data", "scope", "greeting", "help", "off_topic")
+
+
+def unevidenced(rows) -> list:
+    """Keys of rows that state a value but cite nothing (QF-21): such a fact cannot be checked, so it is not an answer.
+    A zero with no evidence is handled by zero_without_evidence (W2)."""
+    return [str(r.get("key")) for r in rows or [] if r.get("value") not in (None, "") and not (r.get("evidence") or [])]
+
+
 def parse_plan(text, reason_codes=REASON_CODES, info=None):
     """The plan in a model reply. First the original rule (the span from the first '{' to the last '}' is one JSON
     object), so a reply holding one object parses exactly as before. Only when that fails: the LAST top-level plan
@@ -136,6 +148,8 @@ def parse_plan(text, reason_codes=REASON_CODES, info=None):
         if info is not None:
             info["plans_in_reply"] = len(plans)
     status = obj.get("status", "answer"); status = status if status in ("answer", "abstain", "clarify") else "answer"
+    if info is not None and obj.get("intent") in INTENTS:
+        info["intent"] = obj["intent"]
     return (status, [r for r in obj.get("reasons", []) if r in reason_codes], obj.get("explanation", ""), obj.get("tool"),
             obj.get("args") or {}, (obj.get("cypher") or "").strip().strip("`").rstrip(";"))
 
@@ -148,6 +162,7 @@ class S(TypedDict, total=False):
     frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool; no_match: bool
     exec_params: Optional[dict]; coverage_note: Optional[str]; list_truncated: bool
     list_total: Optional[int]; db_unavailable: bool; unavailable_kind: str; chat: str; after_clarify: bool
+    intent: Optional[str]
 
 
 ROUTES = ("auto",)  # routes open to callers; "template_only" and "free_cypher_only" are reserved for the comparison view
@@ -400,7 +415,8 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             status, reasons, expl, tool, args, cypher = parse_plan(text, reason_codes, info)
             if not st["qid"].startswith("Q"): reasons = single_v2_reason(reasons, status)
             err = None if status != "answer" or tool else "no tool chosen"
-            p = {"raw": text, "status": status, "reasons": reasons, "explanation": expl, "tool": tool, "args": args, "cypher": cypher}
+            p = {"raw": text, "status": status, "reasons": reasons, "explanation": expl, "tool": tool, "args": args, "cypher": cypher,
+                 "intent": info.get("intent")}
             cp, notes = canonical_plan(copy.deepcopy(p))
             res = q4_check(st, kb_count_money_check(st, g1_span_check(st, {**cp, "args": copy.deepcopy(cp["args"]), "error": err, "rows": [],
                                       "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": copy.deepcopy(p)})))
@@ -435,6 +451,10 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                 # answer. The planner may pick a tool that cites the tables searched; if not, it ends as checks_failed
                 return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
                         "error": f"{st['tool']} returned 0 with no evidence (no source row and no searched table cited)"}
+            bare = unevidenced(res["rows"])
+            if bare:
+                return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
+                        "error": f"{st['tool']} returned facts with no evidence ({', '.join(bare[:3])}); every fact must cite its source rows"}
             if not res["rows"]:
                 # a deterministic tool ran and matched nothing: that is the result. No retry (a retry only pushes the
                 # planner to another definition) (QF-19); the tool's own coverage note says why when it knows (E9)
@@ -491,6 +511,12 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                 return {"rows": [], "error": f"free_cypher must return key, value, evidence; got {sorted(r)}"}
         ev_err = evidence_error(rows)
         if ev_err: return {"rows": [], "error": ev_err}
+        bare = unevidenced(rows)
+        if bare:
+            return {"rows": [], "cache": st_cache,
+                    "error": (f"free_cypher returned facts with no evidence ({', '.join(bare[:3])}). Every row must cite the "
+                              "source_id of the nodes it reads (for example collect(DISTINCT c.source_id) AS evidence); "
+                              "for what the dataset covers use dataset_scope.")}
         if not rows or zero_without_evidence(rows):
             return {"rows": [], "cache": st_cache,
                     "error": ("free_cypher returned no rows or a zero with no evidence. For a true zero return one row "
@@ -761,6 +787,18 @@ class Engine:
                "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
                                 if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,
                "path": ("free_cypher" if st.get("tool") == "free_cypher" else "tool") if status == "answer" and st.get("tool") else status}
+        def no_data_span():
+            try:
+                return all(turns.is_off_topic_abstain(f) for f in (out["frame"], qframe.public(qframe.frame(question))))
+            except Exception:                     # the frame failed: never send the question to a fixed reply
+                return False
+        if (status == "abstain" and not out["chat"] and st.get("intent") in ("greeting", "help", "off_topic")
+                and no_data_span()):
+            # the planner read the intent (QF-21); the reply text is fixed, never model-written. A question that carries
+            # any data span is never sent here, whatever intent the planner gave
+            r = turns.reply(st["intent"])
+            out.update(chat=st["intent"], detail=out["explanation"], explanation=r["explanation"], options=r["options"])
+            out["checks"] = list(out["checks"]) + [f"intent {st['intent']} (planner) -> fixed reply"]
         if (status == "abstain" and not out["chat"] and not prior_texts
                 and turns.off_topic([question, frame_text or question], out["reasons"],
                                     [out["frame"], qframe.public(qframe.frame(question))])):

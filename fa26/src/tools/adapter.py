@@ -155,9 +155,53 @@ def retrieval_catalog() -> str:
     return "\n".join(lines)
 
 
+SCOPE_TOOL = "dataset_scope"
+SCOPE_WHAT = ("countries", "publishers", "years", "activities", "transactions")
+SCOPE_LINE = (f"- {SCOPE_TOOL}(what: enum={'|'.join(SCOPE_WHAT)}): what this dataset covers, read from the pinned dataset "
+              "itself: its countries (code -> name), its publishers (name -> activities), the years its activities span "
+              "(earliest start, latest end), or its total activities or transactions (key count). Every row cites its source.")
+
+
+def run_scope(args: dict, snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
+    """dataset_scope (2026-12-03): questions about the dataset itself are answered from the pinned CSVs and manifest,
+    never from a model-written query (a free_cypher country list came back with no evidence)."""
+    what = (args or {}).get("what")
+    if what not in SCOPE_WHAT:
+        raise ValueError(f"dataset_scope: what must be one of {list(SCOPE_WHAT)}")
+    import dataset
+    snapshot_dir = Path(snapshot_dir)
+    csv.field_size_limit(10_000_000)
+
+    def rows_of(name):
+        with (snapshot_dir / name).open(encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+    m = dataset.manifest(snapshot_dir)
+    rows = []
+    if what == "countries":
+        rows = [{"key": c["code"], "value": c["name"], "evidence": [f"nodes_countries.csv:row:{i}"]}
+                for i, c in enumerate(rows_of("nodes_countries.csv"), start=1)]
+    elif what == "publishers":
+        for slug, p in dataset.scope(snapshot_dir)["publishers"].items():
+            rows.append({"key": p["short"], "value": p["activities"], "evidence": ["manifest:nodes_activities.csv"]})
+    elif what == "years":
+        acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
+        starts = [(a.get("start_actual") or a.get("start_planned"), i) for i, a in acts if a.get("start_actual") or a.get("start_planned")]
+        ends = [(a.get("end_actual") or a.get("end_planned"), i) for i, a in acts if a.get("end_actual") or a.get("end_planned")]
+        if starts:
+            d, i = min(starts)
+            rows.append({"key": "earliest_start", "value": d[:10], "evidence": [f"nodes_activities.csv:row:{i}"]})
+        if ends:
+            d, i = max(ends)
+            rows.append({"key": "latest_end", "value": d[:10], "evidence": [f"nodes_activities.csv:row:{i}"]})
+    else:
+        table = "nodes_activities.csv" if what == "activities" else "nodes_transactions.csv"
+        rows = [{"key": "count", "value": m["files"][table]["rows"], "evidence": [f"manifest:{table}"]}]
+    return {"tool": SCOPE_TOOL, "params": {"what": what}, "cypher": "", "rows": rows, "coverage": "", "raw": {}}
+
+
 def catalog_all() -> str:
-    """Template catalogue first (deterministic Cypher), then the retrieval tools, then KB search."""
-    base = template_catalog() + "\n" + retrieval_catalog()
+    """Template catalogue first (deterministic Cypher), then the retrieval tools, the dataset scope tool, then KB search."""
+    base = template_catalog() + "\n" + retrieval_catalog() + "\n" + SCOPE_LINE
     arm = os.environ.get("IATI_KB_CATALOG", "neutral")    # neutral (default): KB card last; 0: no KB card (experiments)
     if arm == "0":
         return base
@@ -344,6 +388,8 @@ def _run_any(run_cypher, name: str, args: dict, **kw) -> dict:
         return run_retrieval(name, args, **kw)
     if name in TEMPLATE_TOOLS:
         return run_template(run_cypher, name, args)
+    if name == SCOPE_TOOL:
+        return run_scope(args)
     if name == "kb_search":
         from kb import tool as kb_tool
         if "min_confidence" in (args or {}):

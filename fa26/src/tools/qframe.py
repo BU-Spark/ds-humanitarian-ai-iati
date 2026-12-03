@@ -458,7 +458,13 @@ _LOCATED = r"(in|inside|within|across|target|targets|targeting|targeted|to|into|
 
 def located(name: str, text: str) -> bool:
     """The country is where activities are ('in Kenya', 'target Ukraine'), not a donor ('the Netherlands give')."""
-    return re.search(rf"\b{_LOCATED}\s+(?:the\s+)?{re.escape(norm(name))}\b", norm(text)) is not None
+    n, t = re.escape(norm(name)), norm(text)
+    if re.search(rf"\b{_LOCATED}\s+(?:the\s+)?{n}\b", t):
+        return True
+    # coverage wording (QF-21): "do you have (data on) Kenya", "anything about Kenya", "is Kenya included / covered"
+    return (re.search(rf"\b(?:have|has|got|cover|covers|include|includes)\s+(?:any\s+)?(?:(?:data|information|activities|projects|anything)\s+)?(?:on|about|for|from)?\s*(?:the\s+)?{n}\b", t)
+            or re.search(rf"\b(?:data|information|activities|projects|anything)\s+(?:on|about)\s+(?:the\s+)?{n}\b", t)
+            or re.search(rf"\b{n}\s+(?:is\s+|are\s+)?(?:included|covered|in\s+(?:the|your|this)\s+(?:data|dataset))\b", t)) is not None
 
 
 _OUTSIDE_NAMES = {norm(n): iso2 for iso2, _iso3, names in world_countries.rows() if iso2 not in HOTSPOTS for n in names}

@@ -611,7 +611,8 @@ const isList = a => LIST_TOOLS.includes(a.tool);
 const fmtFact = (k, f, raw, labels) => {
   f = f || {}; const n = Number.isFinite(f.evidence_n) ? f.evidence_n : null;
   const lab = labels && typeof labels[k] === 'string' ? labels[k] : k;     // readable names for refs and slugs (W5)
-  return `<div class="tf"><span title="${esc(k)}">${esc(lab)}</span><b>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n == null ? '' : `<em>${n} source row${n === 1 ? '' : 's'}</em>`}</div>`;
+  const num = /^-?\d+(\.\d+)?$/.test(String(f.value ?? ''));          // words (a country name) are not set as a big number
+  return `<div class="tf"><span title="${esc(k)}">${esc(lab)}</span><b${num ? '' : ' class="tt"'}>${esc(raw ? (f.value ?? '') : fmtVal(f.value))}</b>${n ? `<em>${n} source row${n === 1 ? '' : 's'}</em>` : ''}</div>`;
 };
 /* a failed request: our own 4xx messages are plain words; anything else (5xx, network) gets one fixed sentence */
 const SERVICE_MSG = 'The answer service is not reachable right now. Please try again in a minute.';
@@ -646,7 +647,7 @@ function turnHtml(res) {
   let body = k === 'chat' ? '' : `<span class="tstat ${cls}">${label}</span>`;
   if (k === 'answer') {
     if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
-    const shown = facts.slice(0, isList(a) ? 10 : 6);
+    const shown = facts.slice(0, isList(a) ? 10 : a.tool === 'dataset_scope' ? 20 : 6);   // the dataset's own lists are short: all of it
     body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a), a.labels)).join('')}</div>`;
     const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);
     if (a.list_truncated) body += `<p class="tmore">Showing the first ${shown.length}; more may match. Ask to narrow down.</p>`;
