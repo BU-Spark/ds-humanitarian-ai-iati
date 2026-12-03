@@ -12,7 +12,8 @@
     python fa26/scripts/build_dataset.py check
         verify the manifest against the files, and report whether the KB and the suggestions were built from it.
 
-The dataset directory is IATI_DATASET_DIR (or IATI_GRAPH_DIR), else fa26/benchmark/snapshot.
+The dataset directory is IATI_DATASET_DIR, else fa26/benchmark/snapshot. The pipeline and the scheduled refresh
+(src/live_updates.py) write fa26/data/graph (IATI_GRAPH_DIR); that output goes live only through `pin` here.
 """
 from __future__ import annotations
 
@@ -53,9 +54,10 @@ def pin(src: Path, version: int, label: str, force: bool) -> dict:
     m = dataset.write_manifest(out, version=version, label=label, source_commit=commit,
                                pinned_on=dt.date.today().isoformat(), source_directory=str(Path(src)))
     d = m["dataset"]
+    pubs = ", ".join(f"{p['short']} {p['activities']}" for p in d["publishers"].values())
     print(f"pinned {len(m['files'])} files from {src} -> {out}\n  version {version}, snapshot {m['snapshot_id'][:16]}, "
           f"{d['activities']} activities, {d['transactions']} transactions, "
-          f"{', '.join(f'{p['short']} {p['activities']}' for p in d['publishers'].values())}, "
+          f"{pubs}, "
           f"{len(d['countries'])} countries, {d['activity_start_min']} .. {d['activity_end_max']}")
     return m
 

@@ -12,10 +12,13 @@ venv/
 # Temporary files
 *.tmp
 .DS_Store
-# Local snapshot archives and manifests (do not commit publisher downloads)
-fa26/data/snapshots/
-# Live updates (state, logs, archived raw versions)
+
+# Scheduled refresh: snapshot store (version history of publisher XML;
+# back it up, don't commit it), updater state/logs/failed builds, and the
+# pre-snapshot archive folder from the old live-updates branch.
+**/data/snapshots/
 **/data/live_updates/
 **/data/raw_archive/
+
 # Generated knowledge base
 fa26/data/kb/

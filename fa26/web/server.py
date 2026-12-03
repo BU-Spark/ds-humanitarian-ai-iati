@@ -19,7 +19,7 @@ Endpoints
 Environment (read by src/ask.py from fa26/.env, never logged or returned):
   NEO4J_URI / NEO4J_USERNAME / NEO4J_PASSWORD, model API keys
   IATI_ASK_MODEL   model for "default" (default anthropic/claude-sonnet-4-6)
-  IATI_DATASET_DIR (or IATI_GRAPH_DIR) pinned CSV folder with its manifest.json (src/dataset.py); its rows are the
+  IATI_DATASET_DIR pinned CSV folder with its manifest.json (src/dataset.py); its rows are the
                    evidence ids and it must be the data loaded in Neo4j (/api/meta reports the check; default
                    fa26/benchmark/snapshot)
   IATI_GRAPH_LABEL label shown on the page for that data (default: the manifest's label)
@@ -52,7 +52,7 @@ from suggest import pick as pick_suggestions  # noqa: E402
 from threads import CHANGE_FILLS, REASON_SLOT, ThreadStore, confirm_offered, confirm_reply, clarify_options, compose, needs_rewrite, parse_slots, phrase_clarify, rewrite  # noqa: E402
 
 import dataset  # noqa: E402
-GRAPH_DIR = dataset.DATASET_DIR                       # IATI_DATASET_DIR (or IATI_GRAPH_DIR), else benchmark/snapshot
+GRAPH_DIR = dataset.DATASET_DIR                       # IATI_DATASET_DIR, else benchmark/snapshot
 def _label() -> str:
     if os.environ.get("IATI_GRAPH_LABEL"):
         return os.environ["IATI_GRAPH_LABEL"]

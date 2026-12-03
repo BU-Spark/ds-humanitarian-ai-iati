@@ -157,11 +157,24 @@ REVIEW_NEAR_MISS_TERMS = [
 import pathlib
 import os
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RAW_DIR = pathlib.Path(os.environ["IATI_RAW_DIR"]).resolve() if os.environ.get("IATI_RAW_DIR") else ROOT / "data" / "raw"
-GRAPH_DIR = ROOT / "data" / "graph"
+def _env_path(name, default):
+    """Optional path override. The scheduled refresh (live_updates.py) uses
+    these to run parse -> resolve against a verified snapshot export and
+    write into a staging directory, so a failed rebuild never touches the
+    real outputs. Leave them unset for normal manual runs."""
+    value = os.environ.get(name)
+    return pathlib.Path(value).resolve() if value else default
+
+
+# pipeline paths (download -> parse -> resolve); IATI_GRAPH_DIR is the pipeline OUTPUT folder, not the served dataset
+RAW_DIR = _env_path("IATI_RAW_DIR", ROOT / "data" / "raw")
+GRAPH_DIR = _env_path("IATI_GRAPH_DIR", ROOT / "data" / "graph")
 REVIEW_DIR = ROOT / "data" / "review"
+REVIEW_QUEUE = _env_path("IATI_REVIEW_QUEUE", REVIEW_DIR / "hunger_review_queue.csv")
+REVIEW_DECISIONS = _env_path("IATI_REVIEW_DECISIONS", REVIEW_DIR / "hunger_review_decisions.csv")
 # the one pinned dataset shared by src/ask.py, src/tools/adapter.py, the web layer, the KB build and the benchmark:
-# IATI_DATASET_DIR (or IATI_GRAPH_DIR), else fa26/benchmark/snapshot; its manifest.json describes it (src/dataset.py)
+# IATI_DATASET_DIR, else fa26/benchmark/snapshot; its manifest.json describes it (src/dataset.py). It changes only
+# through scripts/build_dataset.py pin, never by the pipeline or the scheduled refresh writing GRAPH_DIR.
 from dataset import DATASET_DIR as SNAPSHOT_DIR  # noqa: E402
 # kb_search KB: IATI_KB_PATH (the Docker image sets it), else the default build location
 KB_PATH = pathlib.Path(os.environ["IATI_KB_PATH"]) if os.environ.get("IATI_KB_PATH") else ROOT / "data" / "kb" / "kb.sqlite"

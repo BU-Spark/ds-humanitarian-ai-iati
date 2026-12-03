@@ -2,7 +2,8 @@
 
 | Id | Rule | Status | Enforced by |
 |---|---|---|---|
-| DATA-1 | The CSVs the app reads for evidence rows (`IATI_GRAPH_DIR`) are the same version as the data loaded in Neo4j. A refresh reloads both together. | agreed | `web/README.md`, manual |
+| DATA-1 | The CSVs the app reads for evidence rows (the pinned dataset, `IATI_DATASET_DIR`) are the same version as the data loaded in Neo4j. A refresh reloads both together. `IATI_GRAPH_DIR` is the pipeline output folder (the scheduled refresh points it at staging), never the served dataset. | enforced | `Engine.dataset_check()`, `/api/meta` |
+| DATA-7 | The scheduled refresh (`src/live_updates.py`, GitHub workflow) only produces a candidate in `fa26/data/graph` (and its artifacts). It never edits the pinned dataset, the KB, the suggestions or Neo4j. A candidate goes live by `build_dataset.py pin --version N+1`, the loader, `build_dataset.py build`, the benchmark rerun on the new version, then a deploy. | agreed | review |
 | DATA-2 | Benchmark, website, KB and suggestions all use one pinned dataset: the directory `benchmark/snapshot` (or `IATI_DATASET_DIR`) with its `manifest.json` (`src/dataset.py`). It changes only through `scripts/build_dataset.py pin --version N+1`, never by a data refresh or a merge; since 2026-12-02 it is version 3 (snapshot `1ce500a6…`, 449 activities). | enforced | `dataset.verify()`, `pin` refuses same version |
 | DATA-3 | 505 activities (summer snapshot, versions 1-2) and 449 (pipeline output with the new hunger filter, version 3) are different data definitions, not a conflict. Check definitions before calling a difference a problem. Scores are only comparable within one dataset version. | manual | review |
 | DATA-4 | Caches are keyed by data version and cleared when the data changes. | agreed | planned |

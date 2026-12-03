@@ -2,7 +2,8 @@
 source for the engine (evidence rows, span lists), the website (label, counts, greeting text), the keyword KB, the
 suggestions and the benchmark. Nothing else states what the data covers.
 
-    DATASET_DIR     IATI_DATASET_DIR (or the older IATI_GRAPH_DIR), else fa26/benchmark/snapshot
+    DATASET_DIR     IATI_DATASET_DIR, else fa26/benchmark/snapshot (IATI_GRAPH_DIR is the pipeline's output folder,
+                    which the scheduled refresh points at a staging area; it never selects the served dataset)
     manifest()      the verified manifest of DATASET_DIR (hashes checked once per process)
     scope()         the "dataset" block: label, activities, transactions, publishers, countries, date range
     check_graph()   whether the Neo4j database holds the same dataset (LoadMeta.snapshot_id, else activity count)
@@ -20,7 +21,7 @@ import os
 from pathlib import Path
 
 FA26 = Path(__file__).resolve().parents[1]
-_ENV = os.environ.get("IATI_DATASET_DIR") or os.environ.get("IATI_GRAPH_DIR")
+_ENV = os.environ.get("IATI_DATASET_DIR")
 DATASET_DIR = Path(_ENV).resolve() if _ENV else FA26 / "benchmark" / "snapshot"
 MANIFEST_NAME = "manifest.json"
 

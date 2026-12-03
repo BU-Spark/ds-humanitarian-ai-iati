@@ -24,10 +24,10 @@ import csv
 import datetime
 import sys
 
-from config import REVIEW_DIR
+from config import REVIEW_DECISIONS, REVIEW_QUEUE
 
-QUEUE = REVIEW_DIR / "hunger_review_queue.csv"
-DECISIONS = REVIEW_DIR / "hunger_review_decisions.csv"
+QUEUE = REVIEW_QUEUE
+DECISIONS = REVIEW_DECISIONS
 
 QUEUE_FIELDS = ["iati_identifier", "publisher", "hotspot_countries", "title",
                 "description", "filter_decision", "match_basis", "confidence",
@@ -59,12 +59,14 @@ def _write(path, rows, fields):
         w.writerows(rows)
 
 
-def harvest():
+def harvest(queue=None, decisions_path=None):
     """Copy filled-in queue rows into the decisions file. Returns the
-    number of decisions added or changed."""
-    decisions = {r["iati_identifier"]: r for r in _read(DECISIONS)}
+    number of decisions added or changed. Paths default to QUEUE/DECISIONS."""
+    queue = queue or QUEUE
+    decisions_path = decisions_path or DECISIONS
+    decisions = {r["iati_identifier"]: r for r in _read(decisions_path)}
     changed = 0
-    for row in _read(QUEUE):
+    for row in _read(queue):
         raw = row.get("decision", "").strip().lower()
         if not raw:
             continue
@@ -87,10 +89,10 @@ def harvest():
         decisions[new["iati_identifier"]] = new
         changed += 1
     if changed:
-        _write(DECISIONS, sorted(decisions.values(),
-                                 key=lambda r: r["iati_identifier"]),
+        _write(decisions_path, sorted(decisions.values(),
+                                      key=lambda r: r["iati_identifier"]),
                DECISION_FIELDS)
-        print(f"[review] {changed} decision(s) from the queue -> {DECISIONS.name}")
+        print(f"[review] {changed} decision(s) from the queue -> {decisions_path.name}")
     return changed
 
 

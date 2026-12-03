@@ -25,6 +25,12 @@ Builds a knowledge graph from IATI activity data (graph-database-ready CSV nodes
 ## Setup
 
 Python 3.10+, standard library only (no pip installs needed for the pipeline).
+`pytest` is a development dependency for the tests. Run everything from `fa26/`:
+
+```bash
+cd fa26
+python -m pytest -q          # all tests, offline
+```
 
 ## Workflow
 
@@ -45,24 +51,54 @@ python src/parse_filter.py --no-theme                       # coverage scan
 python src/resolve_orgs.py --dry-run                        # resolution preview
 ```
 
-## Live updates (every 1-2 weeks)
+## Scheduled refresh (live updates + verified snapshots)
 
-`src/live_updates.py` (`LiveUpdater` class) re-downloads the selected IATI
-files when an update is due, replaces only files whose SHA-256 changed,
-and re-runs parse -> resolve only if something changed.
+One process keeps the raw XML and graph CSVs current **and** keeps every
+earlier version. `src/live_updates.py` decides when to refresh;
+`src/snapshot_download.py` stores what was downloaded. Design, failure
+behaviour and the decisions for the team to confirm: [docs/refresh.md](docs/refresh.md).
 
 ```bash
-python src/live_updates.py                    # runs only if 7+ days since last update
-python src/live_updates.py --interval-days 14 # biweekly
-python src/live_updates.py --force --sync     # now, and copy CSVs to spaces/data
-python src/live_updates.py --status           # last run / next due
-python src/pipeline.py update                 # same, via the pipeline entrypoint
+python src/live_updates.py                     # refresh if 7+ days since last success
+python src/live_updates.py --interval-days 14  # biweekly
+python src/live_updates.py --force --sync      # now, and copy CSVs to spaces/data
+python src/live_updates.py --status            # last run, next due, pin, failures
+python src/live_updates.py --dry-run           # what would change; writes nothing
+python src/pipeline.py update                  # same as the first line
 ```
 
-Schedule it **daily**; it does real work only when due. State and a per-run
-JSON log live in `data/live_updates/`; previous versions of changed files go
-to `data/raw_archive/<timestamp>/` (both gitignored). A weekly GitHub Actions
-workflow is in `.github/workflows/iati-live-update.yml`.
+What a refresh does: capture a verified snapshot of the selected files
+(unchanged files reuse the stored copy, so they take no extra space) ->
+compare with the files the current graph was built from -> if anything
+changed, rebuild parse -> resolve in a staging folder, validate it, then
+replace `data/graph/` and mirror the snapshot into `data/raw/`.
+
+If anything fails, `data/graph/` and `data/raw/` stay as they were, the run
+exits non-zero, and the next scheduled run retries. Schedule it **daily**; it
+only does real work when due.
+
+Restore an older version (pins the graph until you unpin):
+
+```bash
+python src/live_updates.py --list               # snapshot run ids, built/pinned marks
+python src/live_updates.py --restore RUN_ID     # rebuild graph + data/raw from that snapshot
+python src/live_updates.py --unpin              # resume normal refreshes
+```
+
+Local state (all gitignored): `data/snapshots/` (stored XML + run manifests;
+**back this up**, it is the version history) and `data/live_updates/` (state,
+`update_log.jsonl`, failed build folders). `data/raw/` is now a working copy
+of the snapshot the graph was built from. A daily GitHub Actions workflow is
+in `.github/workflows/iati-live-update.yml`.
+
+Upgrading from the old `iati-live-updates` state: just run it. The previous
+`state.json` file hashes are read as "what the graph was built from", so an
+unchanged upstream does not trigger a rebuild. Old copies in
+`data/raw_archive/<timestamp>/` can be imported into the store with
+`python src/snapshot_download.py capture --local-dir data/raw_archive/<timestamp> --publisher <slug>`.
+
+`src/snapshot_download.py` also works on its own (capture, verify, list,
+export a snapshot to a folder); see [docs/raw-snapshots.md](docs/raw-snapshots.md).
 
 Then run the demo locally:
 
