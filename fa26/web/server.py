@@ -172,7 +172,10 @@ def ask(body: AskIn, request: Request, response: Response):
     typed = question                                           # shown in the page as the user wrote it
     if not question:
         raise HTTPException(422, "Please type a question.")
-    if not THREADS.allow(sid):
+    limit = THREADS.allow_detail(sid)
+    if limit == "site":
+        raise HTTPException(429, "The demo has reached its hourly limit of questions. Please try again later this hour.")
+    if limit:
         raise HTTPException(429, "Too many questions in a short time. Please wait a few minutes and try again.")
     thread = THREADS.get(body.thread_id, sid) if body.thread_id else None
     reset = bool(body.thread_id) and thread is None            # the conversation expired or is unknown (W3)

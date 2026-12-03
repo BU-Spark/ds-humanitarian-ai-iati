@@ -41,6 +41,13 @@ class ThreadRules(unittest.TestCase):
         self.assertTrue(all(st.allow("s2") for _ in range(threads.RATE_MAX)))
         self.assertFalse(st.allow("s2"))
 
+    def test_site_cap_holds_across_new_sessions(self):
+        import threads
+        from unittest import mock
+        with mock.patch.object(threads, "GLOBAL_MAX", 5):
+            st = threads.ThreadStore()
+            self.assertEqual([st.allow_detail(f"fresh{i}") for i in range(6)], [None] * 5 + ["site"])
+
 
 @unittest.skipUnless(HAVE, "fastapi not installed")
 class Server(unittest.TestCase):

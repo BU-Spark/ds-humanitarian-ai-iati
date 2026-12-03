@@ -13,6 +13,7 @@ Storage is in memory: run ONE instance (Fly: fly scale count 1; Railway: one rep
 """
 from __future__ import annotations
 
+import os
 import json
 import re
 import secrets
@@ -25,6 +26,8 @@ MAX_TURNS = 12             # turns kept per thread; older ones are dropped
 THREAD_TTL_S = 24 * 3600   # a thread unused for this long expires (NAV: "Earlier turns expired")
 MAX_THREADS_PER_SESSION = 20   # one browser session cannot evict everyone else's threads
 RATE_WINDOW_S, RATE_MAX = 600, 60   # at most RATE_MAX questions per session per window (each may cost model calls)
+# the whole site (George, 2026-12-03, option A): a new cookie per request cannot get past this one
+GLOBAL_WINDOW_S, GLOBAL_MAX = 3600, int(os.environ.get("IATI_GLOBAL_HOURLY", "300"))
 HISTORY_FOR_REWRITE = 3    # standalone questions passed to the rewrite
 
 REWRITE_SYSTEM = """You rewrite an elliptical follow-up into ONE standalone question about IATI humanitarian aid data.
@@ -365,18 +368,27 @@ class ThreadStore:
 
     def allow(self, session: str) -> bool:
         """Simple per-session rate limit on questions (review W6)."""
+        return self.allow_detail(session) is None
+
+    def allow_detail(self, session: str):
+        """None when the question may go ahead, else 'session' or 'site' (which limit was reached)."""
         now = time.time()
         with self._lock:
+            g = self.__dict__.setdefault("_global", [])
+            g[:] = [x for x in g if now - x < GLOBAL_WINDOW_S]
+            if len(g) >= GLOBAL_MAX:
+                return "site"
             hits = [x for x in self._hits.get(session, []) if now - x < RATE_WINDOW_S]
             if len(hits) >= RATE_MAX:
                 self._hits[session] = hits
-                return False
+                return "session"
             hits.append(now)
+            g.append(now)
             self._hits[session] = hits
             if len(self._hits) > 5000:
                 for k in list(self._hits)[:1000]:
                     del self._hits[k]
-            return True
+            return None
 
     def add_turn(self, t: dict, turn: dict) -> int:
         with self._lock:
