@@ -95,7 +95,8 @@ def engine():
     with _lock:
         if _engine is None:
             from ask import Engine
-            _engine = Engine(model=DEFAULT_MODEL, snapshot_dir=GRAPH_DIR, cache=os.environ.get("IATI_CACHE", "0") == "1")
+            _engine = Engine(model=DEFAULT_MODEL, snapshot_dir=GRAPH_DIR, cache=os.environ.get("IATI_CACHE", "1") == "1",
+                             prompt_cache=os.environ.get("IATI_PROMPT_CACHE", "0") == "1")
             try:
                 dataset.manifest(GRAPH_DIR)          # a tampered or broken pinned dataset fails closed (review D2)
             except FileNotFoundError:

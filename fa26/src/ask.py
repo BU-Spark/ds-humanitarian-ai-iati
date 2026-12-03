@@ -353,7 +353,7 @@ def zero_without_evidence(rows) -> bool:
     return bool(rows) and all(zero(r.get("value")) and not (r.get("evidence") or []) for r in rows)
 
 
-def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_retries=2, cache=None):
+def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_retries=2, cache=None, prompt_cache=False):
     """LangGraph: plan -> template | free -> format, with retry on a failed check (same graph shape as notebook 06).
 
     cache (ablation experiment 1, off by default): {"plan": {}, "result": {}}. A plan is stored only after it ran
@@ -362,6 +362,10 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
     from langgraph.graph import StateGraph, END
     from langchain_core.messages import SystemMessage, HumanMessage
     system = system or build_system(reason_codes)
+    # speed experiment P: the provider keeps the (unchanged) system prompt cached between calls. Same text, sent as one
+    # content block marked cache_control; only Anthropic models take the mark.
+    sys_msg = (SystemMessage(content=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}])
+               if prompt_cache else SystemMessage(content=system))
 
     def plan_key(st): return (st["question"].strip(), st.get("contract", ""), st.get("value_type", "auto"))
 
@@ -382,10 +386,14 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                           "Decide first, then return exactly one JSON object and nothing else (no text before or after it).")
             else:
                 human += f"\n\nYour previous attempt failed: {st['error']}\nPrevious choice: tool={st.get('tool')} args={json.dumps(st.get('args'))}\nReturn a corrected JSON object."
-        out = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        out = llm.invoke([sys_msg, HumanMessage(content=human)])
         um = getattr(out, "usage_metadata", None) or {}
         tok = dict(st.get("tokens") or {"in": 0, "out": 0})
         tok["in"] += int(um.get("input_tokens") or 0); tok["out"] += int(um.get("output_tokens") or 0)
+        det = um.get("input_token_details") or {}
+        for k, src in (("cache_read", "cache_read"), ("cache_write", "cache_creation")):   # only when the provider reports it
+            if det.get(src):
+                tok[k] = tok.get(k, 0) + int(det[src])
         text = out.content if isinstance(out.content, str) else "\n".join(b.get("text", "") for b in out.content if isinstance(b, dict))
         try:
             info = {}
@@ -664,7 +672,8 @@ class Engine:
     """One model, one graph, one router. ask() returns the answer contract plus provenance."""
 
     def __init__(self, model: str = DEFAULT_MODEL, env_path: Path = FA26 / ".env", run_cypher=None, llm=None,
-                 snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False, eager_db: bool = False):
+                 snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False, eager_db: bool = False,
+                 prompt_cache: bool = False):
         """eager_db: connect now and raise if the database is down (benchmark runs fail fast instead of recording
         every question as a failed answer); the web server leaves it False so the site works without the database."""
         load_dotenv(env_path, override=False)
@@ -677,7 +686,8 @@ class Engine:
                 self._db["connect"]()
         self.run_cypher = run_cypher
         self.cache = {"plan": BoundedCache(), "result": BoundedCache()} if cache else None
-        self.router = build_router(self.llm, run_cypher, cache=self.cache)
+        self.router = build_router(self.llm, run_cypher, cache=self.cache,
+                                   prompt_cache=prompt_cache and model.startswith("anthropic/") and llm is None)
         self.snapshot_dir = Path(snapshot_dir)
         self._rows: dict[str, list[dict]] = {}
         self._n = 0
