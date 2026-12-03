@@ -880,6 +880,14 @@ def _year_bound(y: int, view, text: str = "") -> bool:
     return open_ and any(l in near for _, _, l in fl)
 
 
+def _sdg_equivalent(code: str, name: str, view) -> bool:
+    """'Zero hunger' is both sector 7:2 (SDG goal as a sector code) and SDG node 2:2: a plan on either applies it."""
+    if not view["free"]:
+        return "sdg" in view["tool"] or _args_any(view, None, lambda k, x: "sdg" in k and x.split(":")[-1] == code)
+    return (_filt_any(view, ("sdg_key", "code", "name"), lambda p, op, l: l.split(":")[-1] == code or norm(l) == name)
+            or _name_match(view, name))
+
+
 def _name_match(view, name: str) -> bool:
     """A sector / SDG named in the question and matched in free Cypher by its full name on a name property
     (CONTAINS, STARTS WITH, or a case-insensitive regex around the whole name) is applied."""
@@ -945,6 +953,8 @@ def is_bound(span, view, text: str = "") -> bool:
         return _filt_any(view, ("role", "role_name"), lambda p, op, l: l == val or (p == "role_name" and _wb(span["text"].split()[0], l)))
     if kind == "sector":
         code = val.split(":", 1)[-1]
+        if val.startswith(("7:", "8:")) and _sdg_equivalent(code, span["text"], view):
+            return True       # an SDG goal or target coded as a sector (vocabulary 7 / 8) applied through the SDG node
         if not free:
             return _args_any(view, ("sector_key",), lambda k, x: x == val.lower())
         return (_filt_any(view, ("sector_key", "code", "name"), lambda p, op, l: l == val.lower() or (p == "code" and l == code)

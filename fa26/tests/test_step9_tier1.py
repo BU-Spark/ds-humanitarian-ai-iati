@@ -53,6 +53,14 @@ class YearBinding(unittest.TestCase):          # QF-14
         self.assertTrue(qframe.is_bound(sec, fv("MATCH (a)-[:CLASSIFIED_AS]->(s:Sector) WHERE toLower(s.name) CONTAINS 'food assistance' RETURN 1"), q))
         self.assertFalse(qframe.is_bound(sec, fv("MATCH (a)-[:CLASSIFIED_AS]->(s:Sector) WHERE toLower(s.name) CONTAINS 'food' RETURN 1"), q))
 
+    def test_sdg_coded_as_sector_is_bound_through_the_sdg_node(self):
+        q = "How many activities contribute to Zero hunger?"
+        sp = [x for x in qframe.frame(q)["_spans"] if x["kind"] in ("sector", "sdg")][0]
+        v = qframe.plan_view("free_cypher", {}, "MATCH (a:Activity)-[:CONTRIBUTES_TO]->(g:SDG {sdg_key: '2:2'}) RETURN 1")
+        self.assertTrue(qframe.is_bound(sp, v, q))
+        v2 = qframe.plan_view("free_cypher", {}, "MATCH (a:Activity)-[:CONTRIBUTES_TO]->(g:SDG {sdg_key: '2:17'}) RETURN 1")
+        self.assertFalse(qframe.is_bound(sp, v2, q))
+
     def test_open_range_wording_allows_one_side(self):
         for q, a in (("How much did WFP spend in USD since 2022?", {"date_from": "2022-01-01"}),
                      ("How many WFP transactions were dated before 2022?", {"date_to": "2022-01-01"})):
