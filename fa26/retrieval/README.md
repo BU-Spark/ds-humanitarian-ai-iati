@@ -137,7 +137,10 @@ Hunger-related activities. The year window means **active during**: start
 year ≤ `year_to` and end year (or start year if no end) ≥ `year_from`.
 `match_type` filters on why the hunger filter kept the activity:
 `"sector"`, `"sdg"`, `"keyword"`, `"keyword_over_sector"` or `"keyword_weak"`.
-Columns: `iati_identifier, publisher, title, status, start_date, end_date, countries, match_basis, confidence, humanitarian`.
+Columns: `iati_identifier, publisher, title, status, start_date, end_date, countries, match_basis, confidence, humanitarian, evidence`.
+`evidence` is the activity's own row in `nodes_activities.csv`, plus its
+`rel_targets_country.csv` row when a country filter was used, in the same
+`<file>.csv:row:<n>` format as the money tools.
 
 ### `shared_partners(publishers, country=None, limit=50)`
 

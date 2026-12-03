@@ -77,6 +77,19 @@ def test_activities_match_type(csv):
     assert activities(match_type="fuzzy")["status"] == "error"
 
 
+def test_activities_cite_their_source_rows(csv):
+    act, tc = csv["act"], csv["tc"]
+    act_row = act.set_index("iati_identifier").source_id
+    r = activities(limit=500)                                   # no country: the activity row only
+    assert r["rows"] and all(x["evidence"] == [act_row[x["iati_identifier"]]] for x in r["rows"])
+    link = tc[tc.country_code == "YE"].groupby("iati_identifier").source_id.apply(list)
+    r = activities(country="Yemen", limit=500)                  # country: plus the link row that matched
+    assert r["rows"]
+    for x in r["rows"]:
+        assert sorted(x["evidence"]) == sorted([act_row[x["iati_identifier"]], *link[x["iati_identifier"]]])
+    assert "evidence" not in for_model(r)["rows"][0]
+
+
 # ------------------------------------------------------ top_funders --
 def pandas_funders(csv, code, types=("1",), exclude_self=True, year_from=None):
     act, tx, txe, rep = csv["act"], csv["tx"], csv["txe"], csv["rep"]

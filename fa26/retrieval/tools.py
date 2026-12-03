@@ -22,6 +22,9 @@ money tool finds nothing it returns top-level `evidence` naming the tables
 searched ("manifest:nodes_transactions.csv"), as the benchmark expects.
 Amounts are unrounded floats; format them at the presentation layer.
 
+`activities` rows carry one `evidence` list in the same format: the
+activity's own row, plus its country link row when a country filter was used.
+
 Inputs are free text: `country` and `publisher` go through resolve_entity,
 so "Somalia", "SO", "SOM", "Oxfam", "WFP" all work. If resolution is
 ambiguous the tool returns status "error" with the candidates so the caller
@@ -250,7 +253,7 @@ def for_model(result):
     transaction_totals() over all publishers). Give the model this copy and
     keep the full result in code to attach citations to the final answer."""
     out = {k: v for k, v in result.items() if k != "evidence"}
-    out["rows"] = [{k: v for k, v in r.items() if not k.startswith("evidence_")} for r in result["rows"]]
+    out["rows"] = [{k: v for k, v in r.items() if not k.startswith("evidence")} for r in result["rows"]]
     return out
 
 
@@ -264,15 +267,16 @@ def _searched(*tables, publisher=None, country=None):
 # ------------------------------------------------------------------ tools --
 ACTIVITIES_CYPHER = """
 MATCH (a:Activity)
-WHERE ($country IS NULL OR EXISTS { MATCH (a)-[:TARGETS]->(:Country {code: $country}) })
-  AND ($publisher IS NULL OR a.publisher = $publisher)
+WHERE ($publisher IS NULL OR a.publisher = $publisher)
   AND ($match_type IS NULL OR a.match_basis = $match_type)
   AND ($year_from IS NULL OR coalesce(a.end_date, a.start_date).year >= $year_from)
   AND ($year_to IS NULL OR a.start_date.year <= $year_to)
+OPTIONAL MATCH (a)-[tr:TARGETS]->(:Country {code: $country})
+WITH a, tr WHERE $country IS NULL OR tr IS NOT NULL
 RETURN a.iati_identifier AS iati_identifier, a.publisher AS publisher, a.title AS title,
        a.status_name AS status, toString(a.start_date) AS start_date, toString(a.end_date) AS end_date,
        a.hotspot_countries AS countries, a.match_basis AS match_basis, a.confidence AS confidence,
-       a.humanitarian AS humanitarian
+       a.humanitarian AS humanitarian, [a.source_id] + coalesce(tr.source_ids, []) AS evidence
 ORDER BY a.start_date DESC, a.iati_identifier
 LIMIT $limit
 """
@@ -291,7 +295,8 @@ def activities(country=None, publisher=None, year_from=None, year_to=None, match
             non-hunger codes) or "keyword_weak" (weak terms only). None = all.
         limit: max rows (<= 500).
     Returns: rows of iati_identifier, publisher, title, status, start_date, end_date,
-        countries, match_basis, confidence (high/medium/low), humanitarian.
+        countries, match_basis, confidence (high/medium/low), humanitarian, evidence
+        (the activity's CSV row, plus its country link row when `country` is given).
     Example: activities(country="Yemen", publisher="Oxfam GB", year_from=2020)
     """
     raw = {"country": country, "publisher": publisher, "year_from": year_from, "year_to": year_to,
