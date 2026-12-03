@@ -158,3 +158,19 @@ class Pin(unittest.TestCase):
                     bd.pin(src, 1, "t", True)                       # changed content needs a higher version
                 self.assertEqual(dataset.verify(out)["snapshot_id"], m["snapshot_id"])   # old pin intact
                 self.assertFalse((out.parent / ".pinned.staging").exists())
+
+    def test_diff_same_changed_and_empty(self):
+        import importlib.util, tempfile
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("build_dataset", FA26 / "scripts" / "build_dataset.py")
+        bd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bd)
+        with tempfile.TemporaryDirectory() as t, mock.patch("builtins.print"), mock.patch.dict("os.environ", {"GITHUB_OUTPUT": ""}):
+            src = Path(t)
+            self.assertEqual(bd.diff(src), 0)                                  # empty: nothing to compare
+            for p in SNAP.glob("*.csv"):
+                shutil.copyfile(p, src / p.name)
+            self.assertEqual(bd.diff(src), 0)
+            with (src / "nodes_activities.csv").open("ab") as fh:
+                fh.write(b"\n")
+            self.assertEqual(bd.diff(src), 10)

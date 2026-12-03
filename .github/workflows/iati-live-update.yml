@@ -25,6 +25,11 @@ concurrency:
   group: iati-live-update
   cancel-in-progress: false
 
+# the weekly re-pin opens a pull request (George, 2026-12-03): it needs to push a branch and open the PR
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -56,6 +61,37 @@ jobs:
       - name: Status
         if: always()
         run: python src/live_updates.py --status
+      # weekly re-pin, reviewed by a person: when the refreshed candidate differs from the pinned dataset, pin it as
+      # version N+1, recompute both answer keys, the KB and the page data, run the tests, and open a pull request.
+      # Merging it starts iati-release.yml (graph load, suggestions, deploy). Nothing here touches the live site.
+      - name: Compare the candidate with the pinned dataset
+        id: diff
+        run: |
+          set +e
+          python scripts/build_dataset.py diff --from data/graph
+          rc=$?
+          if [ $rc -eq 10 ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; elif [ $rc -ne 0 ]; then exit $rc; fi
+      - name: Re-pin and open a pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IATI_KB_PATH: ${{ github.workspace }}/fa26/data/kb/kb.sqlite
+        run: |
+          set -e
+          day=$(date -u +%Y-%m-%d)
+          br="refresh-${{ steps.diff.outputs.candidate }}"
+          if git ls-remote --exit-code --heads origin "$br" >/dev/null; then
+            echo "a pull request for this candidate already exists ($br)"; exit 0
+          fi
+          git switch -c "$br"
+          python scripts/build_dataset.py repin --from data/graph --summary /tmp/repin.md
+          IATI_SUGGESTIONS_PENDING=1 python -m pytest -q
+          git config user.name "iati-refresh-bot"
+          git config user.email "iati-refresh-bot@users.noreply.github.com"
+          git add benchmark web/static
+          git commit -q -m "Weekly re-pin $day (dataset version bump, answer keys recomputed)"
+          git push -u origin "$br"
+          gh pr create --base main --head "$br" --title "Weekly data re-pin $day" --body-file /tmp/repin.md
       # saved on failure too, so the failure count and the last error carry over to the next run
       - name: Save snapshot store, updater state and graph
         if: always()

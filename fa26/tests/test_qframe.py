@@ -74,6 +74,13 @@ class FrameTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_LANGGRAPH, "langgraph not installed")
 class EngineQFrameTests(unittest.TestCase):
+    def setUp(self):              # option wording without a keyword KB (with one, a list that finds nothing is not offered)
+        import os
+        from unittest import mock
+        p = mock.patch.dict(os.environ)
+        p.start(); self.addCleanup(p.stop)
+        os.environ.pop("IATI_KB_PATH", None)
+
     def make(self, responses, rows=ROWS):
         from ask import Engine
         calls = []

@@ -12,6 +12,15 @@
     python fa26/scripts/build_dataset.py check
         verify the manifest against the files, and report whether the KB and the suggestions were built from it.
 
+    python fa26/scripts/build_dataset.py diff [--from fa26/data/graph]
+        exit 0 when the candidate has the same content as the pinned dataset, 10 when it differs (weekly job).
+
+    python fa26/scripts/build_dataset.py repin [--from fa26/data/graph] [--summary FILE]
+        the weekly re-pin (2026-12-03, reviewed through a pull request): pin the candidate as version N+1, set the
+        benchmark id to iati-v<N+1>-100-<date>, recompute both benchmark answer keys and controls, rebuild the KB and
+        the page data. Suggestions are not rebuilt here: they need the graph loaded with the new data, which the
+        release job does after the pull request is merged.
+
 The dataset directory is IATI_DATASET_DIR, else fa26/benchmark/snapshot. The pipeline and the scheduled refresh
 (src/live_updates.py) write fa26/data/graph (IATI_GRAPH_DIR); that output goes live only through `pin` here.
 """
@@ -84,6 +93,63 @@ def pin(src: Path, version: int, label: str, force: bool) -> dict:
     return m
 
 
+def candidate_id(src: Path) -> str:
+    files = {p.name: {"sha256": dataset.digest(p), "rows": len(dataset._rows(src, p.name))} for p in sorted(Path(src).glob("*.csv"))}
+    return dataset.snapshot_id_of(files)
+
+
+def diff(src: Path) -> int:
+    cur = dataset.read_manifest()
+    if not list(Path(src).glob("*.csv")):
+        print(f"no candidate CSVs in {src}: nothing to compare")
+        return 0
+    new = candidate_id(src)
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"candidate={new[:16]}\n")
+    print(f"pinned {cur['snapshot_id'][:16]} (version {cur.get('version')}), candidate {new[:16]}: "
+          f"{'same' if new == cur['snapshot_id'] else 'DIFFERENT'}")
+    return 0 if new == cur["snapshot_id"] else 10
+
+
+def repin(src: Path, summary: Path | None) -> None:
+    old = dataset.read_manifest()
+    old_d = old.get("dataset") or {}
+    version = int(old.get("version", 0)) + 1
+    today = dt.date.today().isoformat()
+    m = pin(src, version, f"refresh {today}", False)
+    bid = f"iati-v{version}-100-{today}"
+    vfile = FA26 / "benchmark" / "v2" / "version.py"
+    import re
+    vfile.write_text(re.sub(r"BENCHMARK_ID = '[^']*'.*", f"BENCHMARK_ID = '{bid}'   # weekly re-pin {today} (answers recomputed)",
+                            vfile.read_text()), encoding="utf-8")
+    steps = [["benchmark/reference.py"], ["benchmark/sql_baseline.py"], ["benchmark/make_examples.py"],
+             ["benchmark/v2/build.py"], ["web/build_site.py"], ["web/src/assemble.py"]]
+    for st in steps:
+        r = subprocess.run([sys.executable, str(FA26 / st[0])], cwd=FA26.parent, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"{st[0]} failed:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
+    from config import KB_PATH
+    from kb import build as kb_build
+    kb_build.build(dataset.DATASET_DIR, KB_PATH)          # the KB only: suggestions wait for the graph (release job)
+    d = m["dataset"]
+    lines = [f"Weekly re-pin: dataset version {old.get('version')} -> {version}, benchmark id `{bid}`.", "",
+             "| | before | after |", "|---|---|---|",
+             f"| snapshot | `{old['snapshot_id'][:16]}` | `{m['snapshot_id'][:16]}` |",
+             f"| activities | {old_d.get('activities')} | {d['activities']} |",
+             f"| transactions | {old_d.get('transactions')} | {d['transactions']} |"]
+    for slug, p in d["publishers"].items():
+        lines.append(f"| {p['short']} activities | {(old_d.get('publishers') or {}).get(slug, {}).get('activities')} | {p['activities']} |")
+    lines += ["", "Recomputed: both benchmark answer keys and controls, the KB, the page data. Scores from earlier "
+              "versions are not comparable; rerun the baseline after merging.",
+              "After merge, the release job loads the graph, rebuilds the suggestions and deploys "
+              "(the site answers 503 between the graph load and the deploy)."]
+    if summary:
+        Path(summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+
+
 def build(suggestions: bool) -> None:
     m = dataset.manifest()
     from config import KB_PATH
@@ -142,6 +208,11 @@ if __name__ == "__main__":
     p.add_argument("--force", action="store_true")
     b = sub.add_parser("build")
     b.add_argument("--no-suggestions", action="store_true")
+    df = sub.add_parser("diff")
+    df.add_argument("--from", dest="src", type=Path, default=FA26 / "data" / "graph")
+    rp = sub.add_parser("repin")
+    rp.add_argument("--from", dest="src", type=Path, default=FA26 / "data" / "graph")
+    rp.add_argument("--summary", type=Path)
     c = sub.add_parser("check")
     c.add_argument("--strict", action="store_true", help="also fail when the KB or the suggestions are missing")
     a = ap.parse_args()
@@ -149,5 +220,9 @@ if __name__ == "__main__":
         pin(a.src, a.version, a.label, a.force)
     elif a.cmd == "build":
         build(not a.no_suggestions)
+    elif a.cmd == "diff":
+        sys.exit(diff(a.src))
+    elif a.cmd == "repin":
+        repin(a.src, a.summary)
     else:
         check(a.strict)
