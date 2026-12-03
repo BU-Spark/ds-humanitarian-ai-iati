@@ -9,7 +9,8 @@ import pytest
 
 RETRIEVAL = Path(__file__).resolve().parents[1]
 ROOT = RETRIEVAL.parent
-GRAPH = Path(os.environ.get("RETRIEVAL_GRAPH_DIR", ROOT / "data" / "graph"))  # CSVs the graph was loaded from
+# CSVs the graph was loaded from: the pinned dataset by default (retrieval/load_neo4j.py --graph-dir benchmark/snapshot)
+GRAPH = Path(os.environ.get("RETRIEVAL_GRAPH_DIR", ROOT / "benchmark" / "snapshot"))
 sys.path.insert(0, str(RETRIEVAL))
 
 

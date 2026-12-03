@@ -29,13 +29,14 @@ retrieval/
 pip install -r fa26/retrieval/requirements.txt   # neo4j, python-dotenv, rapidfuzz, pytest, pandas
 ```
 
-**Data location.** The loader and tests read graph CSVs from
-`fa26/data/graph/` (not committed). Either the summer prototype's
-`data/graph/` (505 activities) or the cleaned output of Devansh's pipeline
-(`python fa26/src/pipeline.py download parse resolve` on his branch; 439
-activities on 2026-11-01). Pass `--graph-dir PATH` to the loader and
-validator, and set `RETRIEVAL_GRAPH_DIR=PATH` for the tests, to use another
-folder, and `RETRIEVAL_ENV=PATH` to point the tests at another `.env`.
+**Data location.** The graph the site uses is loaded from the pinned dataset,
+`fa26/benchmark/snapshot` (version 3, 449 activities; `manifest.json` says
+which), with `--graph-dir fa26/benchmark/snapshot`; the loader records its
+snapshot id in Neo4j. The tests compare the graph with the same CSVs, so they
+read `fa26/benchmark/snapshot` by default. `fa26/data/graph/` (not committed)
+is the pipeline's latest output, a candidate for the next dataset version.
+Set `RETRIEVAL_GRAPH_DIR=PATH` for the tests to use another folder, and
+`RETRIEVAL_ENV=PATH` to point them at another `.env`.
 Tests compare against whichever CSVs the graph was loaded from.
 
 Connection details come from a `.env` file (see `fa26/.env.example`),
