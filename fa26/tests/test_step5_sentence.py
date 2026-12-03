@@ -10,8 +10,10 @@ from tools import say  # noqa: E402
 
 CASES = [
     ("count_activities", {"country_code": "HT"}, {"count": {"value": "65"}}, None, "The count of activities in Haiti is 65."),
-    ("transaction_total", {"publisher": "oxfamus", "type_code": "4", "currency": "USD"}, {"total": {"value": "3781832.44"}}, None,
+    ("transaction_total", {"publisher": "oxfamus", "type_code": "4", "currency": "USD", "measure": "net"}, {"total": {"value": "3781832.44"}}, None,
      "The total net expenditure by Oxfam America in USD is 3,781,832.44."),
+    ("transaction_total", {"publisher": "oxfamus", "type_code": "4", "currency": "USD"}, {"total": {"value": "3781832.44"}}, None,
+     "The total positive expenditure by Oxfam America in USD is 3,781,832.44."),
     ("free_cypher", {}, {"total": {"value": "3130143643.75"}}, None, None),
     ("activities_per_publisher", {}, {"oxfamgb": {"value": "120"}, "oxfamus": {"value": "80"}, "wfp": {"value": "305"}}, None,
      "3 results for activities per publisher; the largest is WFP with 305."),

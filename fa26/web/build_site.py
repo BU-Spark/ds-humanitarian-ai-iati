@@ -81,7 +81,7 @@ def ev_id(tbl: str, i: int) -> str:
     return f"{tbl}:row:{i}"
 
 
-def tx_total(publisher: str, type_code: str, currency: str, measure: str = "net", date_from=None, date_to=None):
+def tx_total(publisher: str, type_code: str, currency: str, measure: str = "amount", date_from=None, date_to=None):
     acts = {r["iati_identifier"]: (i, r) for i, r in enumerate(table("nodes_activities.csv"), 1)}
     total, ev, act_ev = Decimal(0), [], set()
     for i, t in enumerate(table("nodes_transactions.csv"), 1):

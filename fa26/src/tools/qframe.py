@@ -1125,7 +1125,7 @@ def render_plan(tool, args) -> str | None:
                 return None
             head = f"Keyword search for '{q}'"
         elif tool in ("transaction_total", "rt_transaction_totals", "funding_over_time", "rt_funding_over_time"):
-            m = _MEASURE.get(str(args.pop("measure", "net" if not tool.startswith("rt_") else "amount")))
+            m = _MEASURE.get(str(args.pop("measure", "amount")))
             t = _tx_name(args.pop("type_code", args.pop("transaction_type", "1")))
             if not (m and t):
                 return None
