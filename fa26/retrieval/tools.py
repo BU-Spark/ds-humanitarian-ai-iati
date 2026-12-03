@@ -252,6 +252,28 @@ def _note(parts):
     return " ".join(p for p in parts if p)
 
 
+def _overlap_note(slug, types, country=None, year_from=None, year_to=None, currency=None):
+    """The measured pass-through money for a figure that spans publishers (decided 2026-12-03, Alex's PR #10): nothing
+    is subtracted (IATI has no agreed de-duplication rule, and providers are matched by organisation ref only); the
+    overlap is stated next to the figure, with its own numbers, under the same filters. Empty when it does not apply."""
+    if slug or list(types) != [FUNDING_TRANSACTION_TYPE]:
+        return ""
+    try:
+        res = cross_publisher_funding(types[0], country=country, year_from=year_from, year_to=year_to)
+    except Exception:                                    # a measurement aid: never fails the answer it annotates
+        return ""
+    parts = []
+    for r in res.get("rows") or []:
+        if currency and r.get("currency") != currency:
+            continue
+        rep, prov = PUBLISHER_LABELS.get(r["reported_by"], r["reported_by"]), PUBLISHER_LABELS.get(r["provider"], r["provider"])
+        parts.append(f"{rep} reports {r['currency']} {float(r['amount']):,.2f} of its {types[0]} as received from {prov} "
+                     f"({r['n_transactions']} transactions), and {prov}'s own {types[0]} may include the same money: adding "
+                     "the two publishers' figures counts it twice. Nothing is subtracted here (providers are matched by "
+                     "organisation ref only).")
+    return " ".join(parts)
+
+
 def _coverage(publishers=None, year_from=None, money=False, types=(), sectors=False):
     """Conditional coverage notes from the Phase 1 findings."""
     pubs = set(publishers or PUBLISHER_LABELS)
@@ -665,7 +687,8 @@ def funding_over_time(publisher=None, country=None, transaction_type=FUNDING_TRA
         return _error(err, raw)
     params = {"publisher": slug, "country": code, "types": types, "by": by, "year_from": year_from,
               "year_to": year_to, "limit": _limit(limit), "max_ids": MAX_IDS_PER_ROW}
-    note = _coverage([slug] if slug else None, year_from, money=True, types=types)
+    note = _note([_coverage([slug] if slug else None, year_from, money=True, types=types),
+                  _overlap_note(slug, types, code, year_from, year_to)])
     return _money(_run(FUNDING_OVER_TIME_CYPHER, params, note, f"No {types[0]} transactions match."),
                   _searched(publisher=slug, country=code))
 
@@ -737,7 +760,8 @@ def transaction_totals(transaction_type=FUNDING_TRANSACTION_TYPE, publisher=None
     params = {"types": types, "publisher": slug, "currency": currency.strip().upper() if currency else None,
               "country": code, "year_from": year_from, "year_to": year_to, "by_publisher": bool(by_publisher),
               "limit": MAX_LIMIT, "max_ids": MAX_IDS_PER_ROW}
-    note = _coverage([slug] if slug else None, year_from, money=True, types=types)
+    note = _note([_coverage([slug] if slug else None, year_from, money=True, types=types),
+                  _overlap_note(slug, types, code, year_from, year_to, params["currency"])])
     return _money(_run(TRANSACTION_TOTALS_CYPHER, params, note, f"No {types[0]} transactions match."),
                   _searched(publisher=slug, country=code))
 

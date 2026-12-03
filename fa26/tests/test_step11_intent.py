@@ -93,3 +93,25 @@ class Engine(unittest.TestCase):
         eng, calls = self.make([plan("count_activities", {})] * 3)
         out = eng.ask("Do you have any data on Kenya?")
         self.assertEqual((out["status"], out["reasons"], out["model_calls"]), ("abstain", ["coverage_unavailable"], 0))
+
+
+class Overlap(unittest.TestCase):           # 2026-12-03 decision on PR #10: state the pass-through, subtract nothing
+    def setUp(self):
+        import importlib.util
+        sys.path.insert(0, str(FA26 / "retrieval"))
+        spec = importlib.util.spec_from_file_location("iati_retrieval_tools_test", FA26 / "retrieval" / "tools.py")
+        self.rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.rt)
+
+    def test_note_states_measured_overlap_only_across_publishers(self):
+        from unittest import mock
+        rows = [{"provider": "wfp", "reported_by": "oxfamgb", "currency": "GBP", "amount": 199548739.0, "n_transactions": 225}]
+        with mock.patch.object(self.rt, "cross_publisher_funding", return_value={"rows": rows}):
+            n = self.rt._overlap_note(None, ["Incoming Funds"])
+            self.assertIn("GBP 199,548,739.00", n)
+            self.assertIn("counts it twice", n)
+            self.assertEqual(self.rt._overlap_note("oxfamgb", ["Incoming Funds"]), "")      # one publisher: no overlap
+            self.assertEqual(self.rt._overlap_note(None, ["Expenditure"]), "")
+            self.assertEqual(self.rt._overlap_note(None, ["Incoming Funds"], currency="USD"), "")
+        with mock.patch.object(self.rt, "cross_publisher_funding", side_effect=ConnectionError("down")):
+            self.assertEqual(self.rt._overlap_note(None, ["Incoming Funds"]), "")
