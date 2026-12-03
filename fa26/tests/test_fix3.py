@@ -109,7 +109,7 @@ class EngineFix3Tests(unittest.TestCase):
             out = eng.ask("Which projects run school meals in Niger?", qid="V2Q903")
         self.assertEqual((out["status"], out["reasons"], out["facts"]), ("abstain", ["coverage_unavailable"], {}))
         self.assertEqual((out["model_calls"], out["retries"], calls, out["error"]), (1, 0, [], None))
-        self.assertTrue(out["explanation"].startswith("Niger is not one of the 13 hotspot countries in this snapshot."))
+        self.assertTrue(out["explanation"].startswith("Niger is not one of the hotspot countries in this dataset."))
         self.assertNotIn("use a code", out["explanation"])
         self.assertNotIn("YE", out["explanation"])
         self.assertTrue(any("use a code such as YE" in c for c in out["checks"]))   # raw error kept for debugging
@@ -119,8 +119,8 @@ class CoverageTextTests(unittest.TestCase):
     def test_plain_sentences(self):
         from ask import coverage_abstain
         for raw, want in (
-                ("unknown hotspot country 'Niger'; use a code such as YE", "Niger is not one of the 13 hotspot countries"),
-                ("'Mali' is not one of the 13 hotspot countries in this graph (AF, CD, ...)", "Mali is not one of the 13"),
+                ("unknown hotspot country 'Niger'; use a code such as YE", "Niger is not one of the hotspot countries"),
+                ("'Mali' is not one of the 13 hotspot countries in this graph (AF, CD, ...)", "Mali is not one of the hotspot countries"),
                 ("kb_search: publisher='savethechildren' not in ['oxfamgb', 'oxfamus', 'wfp']",
                  "savethechildren is not one of the three publishers"),
                 ("'UNICEF' is a known organisation but it does not appear in this graph", "UNICEF does not appear"),

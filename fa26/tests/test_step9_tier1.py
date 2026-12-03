@@ -105,6 +105,13 @@ class EngineRules(unittest.TestCase):
         out = eng.ask("How many WFP activities are there?")
         self.assertEqual((out["status"], out["reasons"], out["facts"]), ("abstain", ["checks_failed"], {}))
 
+    def test_ignored_non_hotspot_country_is_a_coverage_abstain(self):  # QF-17
+        eng, calls = self.make([plan("count_activities", {"publisher": "wfp"})] * 3,
+                               [{"key": "count", "value": 122, "evidence": ["nodes_activities.csv:row:1"]}])
+        out = eng.ask("How many WFP activities target Kenya?")
+        self.assertEqual((out["status"], out["reasons"], out["model_calls"], calls), ("abstain", ["coverage_unavailable"], 1, []))
+        self.assertTrue(out["explanation"].startswith("Kenya is not one of the hotspot countries"))
+
     def test_zero_without_evidence_is_not_an_answer(self):            # W2
         eng, _ = self.make([plan("free_cypher", {}, "MATCH (a:Activity {publisher:'wfp'}) RETURN 'count' AS key, 0 AS value, [] AS evidence")] * 3,
                            [{"key": "count", "value": 0, "evidence": []}])

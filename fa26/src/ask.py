@@ -249,6 +249,10 @@ def q4_check(st, out):
     elif res["action"] in ("clarify", "topic_clarify"):
         out.update(status="clarify", reasons=res["clarify"]["reasons"], explanation=res["clarify"]["explanation"],
                    options=res["clarify"].get("options") or [], error=None)
+    elif res["action"] == "coverage":
+        cov = coverage_abstain(st, res["error"])
+        cov.pop("rows")
+        out.update(cov, checks=list(out.get("checks") or []) + cov["checks"][-1:])
     return out
 
 
@@ -262,8 +266,8 @@ def kb_no_match_text(st, args):
 
 
 _COVERAGE_PLAIN = [
-    (re.compile(r"unknown hotspot country (['\"])(.+?)\1"), "{} is not one of the 13 hotspot countries in this snapshot."),
-    (re.compile(r"(['\"])(.+?)\1 is not one of the 13 hotspot countries"), "{} is not one of the 13 hotspot countries in this snapshot."),
+    (re.compile(r"unknown hotspot country (['\"])(.+?)\1"), "{} is not one of the hotspot countries in this dataset."),
+    (re.compile(r"(['\"])(.+?)\1 is not one of the \d+ hotspot countries"), "{} is not one of the hotspot countries in this dataset."),
     (re.compile(r"(['\"])(.+?)\1 is a known organisation but it does not appear"), "{} does not appear in this snapshot."),
     (re.compile(r"resolved to ()(.+?) \([^)]*\), which is not one of\s+the three publishers"),
      "{} is not one of the three publishers in this snapshot."),

@@ -1203,6 +1203,14 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
                                                  "options": list(g1spans.AMBIGUOUS_COUNTRY[3])})
             res["notes"].append("Q4: ambiguous country 'Congo' left unbound by the plan -> clarify country_scope")
             return res
+    outside = [s for s in unbound if s["kind"] == "country_outside"]
+    if outside:
+        # the question names a country outside the dataset and the plan ignores it: answering would give a figure for
+        # other countries. Coverage abstain at once (QF-17), no retry, no "filter not supported" clarify
+        name = outside[0]["text"].strip().title()
+        res.update(action="coverage", error=f"country {name!r} is not one of the {len(HOTSPOTS)} hotspot countries")
+        res["notes"].append(f"Q4: country outside the dataset {outside[0]['text']!r} left unbound by the plan -> coverage abstain")
+        return res
     if unbound:
         desc = ", ".join(f"'{s['text']}' ({s['kind'].replace('_', ' ')})" for s in unbound)
         hard = [s for s in unbound if s["kind"] not in SOFT_KINDS]
