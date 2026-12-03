@@ -69,7 +69,10 @@ How to work:
 - When ask_data returns an answer, introduce it in one or two sentences. The figures, their sources and a dashboard are
   shown under your text automatically, so do not repeat long lists, and never state a number that is not in the tool
   result. Never invent organisations, activities or amounts.
-- Reply in the user's language, plainly, without internal codes, tool names or JSON.
+- Never say the dataset lacks something (a country, an organisation type, a sector, a field) without checking with
+  ask_data first; the tool knows the data, you only know the scope summary above.
+- Reply in the user's language, in plain text: at most three short sentences, no Markdown (no asterisks, headings or
+  bullet lists), no emoji, no internal codes, tool names or JSON.
 """
 
 
@@ -108,6 +111,19 @@ def numbers_in(text: str) -> set[str]:
         f *= _SCALE.get(u, 1)
         out.add(str(int(f)) if float(f).is_integer() else str(round(f, 2)).rstrip("0").rstrip("."))
     return out
+
+
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+
+
+def plain(text: str) -> str:
+    """The page shows text, not Markdown: emphasis marks, headings, bullets and emoji are removed."""
+    t = _EMOJI.sub("", text or "")
+    t = re.sub(r"\*\*|__|`", "", t)
+    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
+    t = re.sub(r"(?m)^\s*[-*\u2022]\s+", "", t)
+    t = re.sub(r"[ \t]+", " ", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
 def unlicensed(text: str, allowed: set[str]) -> set[str]:
@@ -202,6 +218,7 @@ def build_host(llm, engine, checkpointer=None, dataset_dir=None):
         if bad:
             checks.append(f"H: number(s) {sorted(bad)[:5]} not in any tool result -> fixed text")
             text = _fallback(st)
+        text = plain(text)
         if not text.strip():
             text = _fallback(st)
         return {"reply": text.strip(), "checks": checks}

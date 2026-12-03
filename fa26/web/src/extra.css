@@ -29,7 +29,7 @@ body.inthread{overflow:hidden}
   #thread .tcol{padding:0 16px}#thread .tmain{padding-block:16px 180px}#thread .follow{padding:12px 16px 16px}}
 #thread .ua.uaplan{margin-top:4px;font-size:12px;overflow-wrap:anywhere}
 #thread .tfacts.tlist .tf{flex-direction:column;align-items:flex-start;gap:2px}
-#thread .thost{margin:0 0 14px;font:400 16px/1.55 var(--sans);color:var(--fg,inherit);max-width:68ch}
+#thread .thost{white-space:pre-line;margin:0 0 14px;font:400 16px/1.55 var(--sans);color:var(--fg,inherit);max-width:68ch}
 #thread .tf b.tt{font:500 17px/1.35 var(--sans);letter-spacing:0;white-space:normal;overflow-wrap:anywhere;text-align:right}
 #thread .tfacts.tlist .tf b{font:500 15px/1.35 var(--sans);letter-spacing:0;white-space:normal;overflow-wrap:anywhere}
 #thread .tfacts.tlist .tf span{font-size:12px;white-space:normal;overflow-wrap:anywhere;flex:none;max-width:100%}
