@@ -9,7 +9,10 @@ Every turn is still answered by the unchanged engine on ONE standalone question:
 The rewrite is a single extra model call, made only from turn 2 on. Its output is shown to the user
 ("Understood as ..."), so a wrong rewrite is visible instead of silently changing the answer.
 
-Storage is in memory: run ONE instance (Fly: fly scale count 1; Railway: one replica). A restart forgets threads.
+Storage: in memory, written through to Postgres when DATABASE_URL is set (table atlas_threads), so a redeploy keeps
+threads; without it a restart forgets them. Run ONE instance either way (Railway: one replica): the memory copy is the
+working copy. Expired or evicted threads are deleted from both, and on_expire callbacks (the host's stored messages)
+run for each.
 """
 from __future__ import annotations
 
@@ -327,43 +330,139 @@ CHANGE_FILLS = [{"label": "A different country", "fill": "and in "},
                 {"label": "A different currency", "fill": "in "}]
 
 
+DB_SWEEP_S = 600           # expired rows in Postgres are deleted at most this often
+
+
+class _PgThreads:
+    """atlas_threads(id, session, used, data): one JSON document per thread, written after every turn."""
+
+    def __init__(self, url: str):
+        from psycopg_pool import ConnectionPool
+        self.pool = ConnectionPool(url, min_size=1, max_size=2, open=True, kwargs={"autocommit": True})
+        with self.pool.connection() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS atlas_threads (id text PRIMARY KEY, session text NOT NULL, "
+                      "used double precision NOT NULL, data jsonb NOT NULL)")
+            c.execute("CREATE INDEX IF NOT EXISTS atlas_threads_used ON atlas_threads (used)")
+
+    def save(self, tid: str, t: dict):
+        doc = json.dumps(t, default=str)
+        with self.pool.connection() as c:
+            c.execute("INSERT INTO atlas_threads (id, session, used, data) VALUES (%s, %s, %s, %s::jsonb) "
+                      "ON CONFLICT (id) DO UPDATE SET used = EXCLUDED.used, data = EXCLUDED.data",
+                      (tid, t["session"], t.get("used", t["created"]), doc))
+
+    def load(self, tid: str):
+        with self.pool.connection() as c:
+            row = c.execute("SELECT data FROM atlas_threads WHERE id = %s", (tid,)).fetchone()
+        if not row:
+            return None
+        return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+
+    def delete(self, ids):
+        if ids:
+            with self.pool.connection() as c:
+                c.execute("DELETE FROM atlas_threads WHERE id = ANY(%s)", (list(ids),))
+
+    def expired(self, before: float) -> list:
+        with self.pool.connection() as c:
+            return [r[0] for r in c.execute("DELETE FROM atlas_threads WHERE used < %s RETURNING id", (before,)).fetchall()]
+
+
 class ThreadStore:
-    def __init__(self, max_threads: int = MAX_THREADS):
+    def __init__(self, max_threads: int = MAX_THREADS, db_url: str | None = None):
         self._t: OrderedDict[str, dict] = OrderedDict()
         self._hits: dict[str, list] = {}
         self._lock = threading.Lock()
         self.max_threads = max_threads
+        self.on_expire: list = []          # callbacks(thread_id) for expired or evicted threads
+        url = os.environ.get("DATABASE_URL", "") if db_url is None else db_url
+        self.db = None
+        if url:
+            try:
+                self.db = _PgThreads(url)
+            except Exception as e:         # the site still works, threads are then in memory only
+                print(f"[threads] database unavailable, threads kept in memory: {type(e).__name__}", flush=True)
+        self._db_swept = 0.0
 
     @staticmethod
     def new_id() -> str:
         return secrets.token_urlsafe(9)
 
+    def _drop(self, ids):
+        """Forget threads everywhere: memory, the database and the callbacks (the host's stored messages)."""
+        ids = [i for i in ids if i]
+        for k in ids:
+            self._t.pop(k, None)
+        if not ids:
+            return
+        if self.db:
+            try:
+                self.db.delete(ids)
+            except Exception as e:
+                print(f"[threads] delete failed: {type(e).__name__}", flush=True)
+        for k in ids:
+            for cb in self.on_expire:
+                cb(k)
+
     def _sweep(self, now):
-        for k in [k for k, t in self._t.items() if now - t.get("used", t["created"]) > THREAD_TTL_S]:
-            del self._t[k]
+        gone = [k for k, t in self._t.items() if now - t.get("used", t["created"]) > THREAD_TTL_S]
+        self._drop(gone)
+        if self.db and now - self._db_swept > DB_SWEEP_S:
+            self._db_swept = now
+            try:
+                for k in self.db.expired(now - THREAD_TTL_S):
+                    for cb in self.on_expire:
+                        cb(k)
+            except Exception as e:
+                print(f"[threads] sweep failed: {type(e).__name__}", flush=True)
+
+    def _save(self, tid: str, t: dict):
+        if self.db:
+            try:
+                self.db.save(tid, t)
+            except Exception as e:         # the turn is still answered; only the copy for a redeploy is missing
+                print(f"[threads] save failed: {type(e).__name__}", flush=True)
 
     def get(self, thread_id: str | None, session: str) -> dict | None:
         with self._lock:
-            self._sweep(time.time())
+            now = time.time()
+            self._sweep(now)
             t = self._t.get(thread_id or "")
+            if t is None and self.db and thread_id:      # after a redeploy: the thread is read back from the database
+                try:
+                    t = self.db.load(thread_id)
+                except Exception as e:
+                    print(f"[threads] load failed: {type(e).__name__}", flush=True)
+                    t = None
+                if t is not None and now - t.get("used", t["created"]) > THREAD_TTL_S:
+                    self._drop([thread_id])
+                    t = None
+                if t is not None:
+                    t["id"] = thread_id
+                    self._t[thread_id] = t
+                    self._evict()
             if t is None or not secrets.compare_digest(t["session"], session):
                 return None
-            t["used"] = time.time()
+            t["used"] = now
             self._t.move_to_end(thread_id)
             return t
+
+    def _evict(self):
+        drop = []
+        while len(self._t) - len(drop) > self.max_threads:
+            drop.append(list(self._t)[len(drop)])
+        self._drop(drop)
 
     def create(self, session: str) -> tuple[str, dict]:
         tid = self.new_id()
         now = time.time()
-        t = {"session": session, "created": now, "used": now, "turns": []}
+        t = {"id": tid, "session": session, "created": now, "used": now, "turns": []}
         with self._lock:
             self._sweep(now)
             mine = [k for k, x in self._t.items() if x["session"] == session]
-            for k in mine[:max(0, len(mine) - MAX_THREADS_PER_SESSION + 1)]:     # this session's oldest first
-                del self._t[k]
+            self._drop(mine[:max(0, len(mine) - MAX_THREADS_PER_SESSION + 1)])     # this session's oldest first
             self._t[tid] = t
-            while len(self._t) > self.max_threads:
-                self._t.popitem(last=False)
+            self._evict()
         return tid, t
 
     def allow(self, session: str) -> bool:
@@ -394,7 +493,11 @@ class ThreadStore:
         with self._lock:
             t["turns"].append(turn)
             del t["turns"][:-MAX_TURNS]
-            return len(t["turns"])
+            t["used"] = time.time()
+            n = len(t["turns"])
+        if t.get("id"):
+            self._save(t["id"], t)
+        return n
 
 
 __all__ = ["ThreadStore", "next_missing_slot", "rewrite", "needs_rewrite", "clarify_options", "REWRITE_SYSTEM", "CLARIFY_OPTIONS", "parse_slots", "compose", "confirm_offered", "confirm_reply", "CHANGE_FILLS"]

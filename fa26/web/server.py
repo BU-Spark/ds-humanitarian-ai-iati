@@ -101,6 +101,7 @@ def host():
         if _host is None:
             from host import Host
             _host = Host(eng, dataset_dir=GRAPH_DIR)
+            THREADS.on_expire.append(_host.forget)     # an expired or evicted thread's messages are deleted too
         return _host
 
 
@@ -326,6 +327,8 @@ def host_turn(eng, thread, tid, question, typed, reset, response):
     if answer.get("status") == "clarify":        # the host asked in its own words; the buttons come from the tool
         meta["options"] = clarify_options(answer)
     meta["suggestions"] = pick_suggestions(answer, standalone) if answer.get("facts") else []
+    if res.get("alt"):                          # a changed country or publisher: "compare both" is one click away
+        meta["suggestions"] = [res["alt"]] + [x for x in meta["suggestions"] if x != res["alt"]][:3]
     meta["confirm"] = confirm_offered(answer)
     with THREADS._lock:
         thread["n"] = thread.get("n", len(thread["turns"])) + 1
