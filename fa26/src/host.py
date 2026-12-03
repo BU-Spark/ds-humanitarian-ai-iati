@@ -38,11 +38,21 @@ def scope_block(dataset_dir=None) -> str:
     """The dataset scope for the system prompt, from the manifest (src/dataset.py): publishers, countries with their
     activity counts, totals and date range."""
     sc = dataset.scope() if dataset_dir is None else dataset.scope(dataset_dir)
+    d = dataset.DATASET_DIR if dataset_dir is None else dataset_dir
+    pub_of = {a["iati_identifier"]: a["publisher"] for a in dataset._rows(d, "nodes_activities.csv")}
+    names = {"1": "incoming funds", "2": "outgoing commitments", "3": "disbursements", "4": "expenditure"}
+    money = {}
+    for t in dataset._rows(d, "nodes_transactions.csv"):
+        p = pub_of.get(t["iati_identifier"])
+        if p:
+            money.setdefault(p, {}).setdefault(t["currency"], set()).add(names.get(t["type"], t["type"]))
+    cur = "; ".join(f"{sc['publishers'][p]['short']} reports " + ", ".join(
+        f"{c} ({', '.join(sorted(ts))})" for c, ts in sorted(cs.items())) for p, cs in money.items() if p in sc["publishers"])
     pubs = ", ".join(f"{p['short']} ({p['activities']} activities)" for p in sc["publishers"].values())
     ctry = ", ".join(f"{c['name']} ({c['activities']})" for c in sc["countries"].values())
     return (f"Publishers: {pubs}.\nHunger-hotspot countries ({len(sc['countries'])}), with activities per country: {ctry}.\n"
             f"Totals: {sc['activities']} activities, {sc['transactions']} transactions. Activity dates run from "
-            f"{sc['activity_start_min']} to {sc['activity_end_max']}.")
+            f"{sc['activity_start_min']} to {sc['activity_end_max']}.\nMoney by publisher (currency and transaction types): {cur}.")
 
 
 SYSTEM = """You are the IATI Atlas assistant. You help people explore one fixed, pinned set of IATI aid data: hunger-related
@@ -57,8 +67,14 @@ How to work:
 - Any question about the data (counts, totals, lists, who funds what, where, when, which activities): call ask_data with
   ONE complete, self-contained question in English. Resolve follow-ups from the conversation first ("and for WFP?" after a
   question about Somalia becomes "How many WFP activities target Somalia?"). Keep the user's own filters and wording.
-- Questions about what the dataset covers: a short answer may come from the DatasetScope; for a list (countries,
-  publishers, sectors, organisation types, years, totals) call ask_data, e.g. "Which sectors does the dataset cover?".
+- Money questions: if the user did not name a currency and the publisher reports in only one currency (see
+  DatasetScope), put that currency into the question you pass to ask_data. When the user answers a question you asked
+  (a measure, a currency, a period), pass the complete original question with their answer filled in.
+- Questions about what the dataset covers (which or how many countries, publishers, sectors, organisation types,
+  years, activities or transactions): always call ask_data, e.g. "Which sectors does the dataset cover?"; the figures
+  are shown from its result.
+- A mention of a country or publisher without a request for data ("do you know Haiti?", "can I ask about WFP?"): reply
+  yourself that it is in the data and suggest one or two questions; do not call a tool.
 - Greetings, thanks, questions about you or how to use this tool: reply briefly yourself, then offer one or two example
   questions about the data. Do not call a tool.
 - Anything unrelated to this aid data (general knowledge, opinions, weather, other countries' facts, identity of the user):
@@ -67,8 +83,8 @@ How to work:
 - When ask_data returns status "clarify", ask the user its question in one short sentence; the answer buttons are shown
   to the user automatically. When it returns "abstain", say in one sentence why it cannot be answered from this data.
 - When ask_data returns an answer, introduce it in one or two sentences. The figures, their sources and a dashboard are
-  shown under your text automatically, so do not repeat long lists, and never state a number that is not in the tool
-  result. Never invent organisations, activities or amounts.
+  shown under your text automatically, so do not repeat long lists. State only numbers from this turn's tool result
+  (not from earlier answers). Never invent organisations, activities or amounts.
 - Never say the dataset lacks something (a country, an organisation type, a sector, a field) without checking with
   ask_data first; the tool knows the data, you only know the scope summary above.
 - Reply in the user's language, in plain text: at most three short sentences, no Markdown (no asterisks, headings or
@@ -159,8 +175,12 @@ def _compact(answer: dict) -> dict:
 
 
 def _allowed(state: dict, scope: str) -> set[str]:
+    """Numbers the host may state this turn: the scope block, this turn's user message and this turn's tool results
+    (not earlier turns: each turn's figures are shown under that turn)."""
     nums = numbers_in(scope)
-    for m in state.get("messages") or []:
+    msgs = state.get("messages") or []
+    start = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=0)
+    for m in msgs[start:]:
         if isinstance(m, HumanMessage) or isinstance(m, ToolMessage):
             nums |= numbers_in(m.content if isinstance(m.content, str) else json.dumps(m.content))
     for r in state.get("results") or []:
