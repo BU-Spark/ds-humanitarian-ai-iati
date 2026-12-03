@@ -22,8 +22,11 @@ money tool finds nothing it returns top-level `evidence` naming the tables
 searched ("manifest:nodes_transactions.csv"), as the benchmark expects.
 Amounts are unrounded floats; format them at the presentation layer.
 
-`activities` rows carry one `evidence` list in the same format: the
-activity's own row, plus its country link row when a country filter was used.
+`activities` and `shared_partners` rows carry one `evidence` list in the same
+format. An activity cites its own row, plus its country link row when a
+country filter was used. A shared partner cites every row that links it to
+the publishers' activities (see shared_partners), never truncated, so it can
+be long; `activity_ids` stays capped at 20 for display.
 
 Inputs are free text: `country` and `publisher` go through resolve_entity,
 so "Somalia", "SO", "SOM", "Oxfam", "WFP" all work. If resolution is
@@ -324,27 +327,29 @@ def activities(country=None, publisher=None, year_from=None, year_to=None, match
 SHARED_PARTNERS_CYPHER = """
 CALL () {
   MATCH (o:Organisation)-[p:PARTICIPATES_IN]->(a:Activity)
-  RETURN o, a, 'participation' AS via, p.role_name AS role
+  RETURN o, a, 'participation' AS via, p.role_name AS role, coalesce(p.source_ids, []) AS ev_link
   UNION ALL
-  MATCH (o:Organisation)-[:PROVIDES]->(:Transaction)<-[:HAS_TRANSACTION]-(a:Activity)
-  RETURN o, a, 'funder' AS via, null AS role
+  MATCH (o:Organisation)-[pv:PROVIDES]->(t:Transaction)<-[:HAS_TRANSACTION]-(a:Activity)
+  RETURN o, a, 'funder' AS via, null AS role, coalesce(pv.source_ids, []) + [t.source_id] AS ev_link
   UNION ALL
-  MATCH (o:Organisation)<-[:RECEIVED_BY]-(:Transaction)<-[:HAS_TRANSACTION]-(a:Activity)
-  RETURN o, a, 'recipient' AS via, null AS role
+  MATCH (o:Organisation)<-[rc:RECEIVED_BY]-(t:Transaction)<-[:HAS_TRANSACTION]-(a:Activity)
+  RETURN o, a, 'recipient' AS via, null AS role, coalesce(rc.source_ids, []) + [t.source_id] AS ev_link
 }
-WITH coalesce($canon[o.ref], o.ref) AS org, o, a, via, role
+WITH coalesce($canon[o.ref], o.ref) AS org, o, a, via, role, ev_link
 WHERE a.publisher IN $publishers
   AND NOT org IN $exclude AND NOT o.ref IN $exclude
-  AND ($country IS NULL OR EXISTS { MATCH (a)-[:TARGETS]->(:Country {code: $country}) })
+OPTIONAL MATCH (a)-[tr:TARGETS]->(:Country {code: $country})
+WITH org, o, a, via, role, tr, ev_link + [a.source_id] + coalesce(tr.source_ids, []) AS ev
+WHERE $country IS NULL OR tr IS NOT NULL
 WITH org, collect(DISTINCT a.publisher) AS publishers, collect(DISTINCT via) AS via,
      collect(DISTINCT role) AS roles, collect(DISTINCT a.iati_identifier) AS acts,
-     collect(DISTINCT {ref: o.ref, name: o.name}) AS orgs
+     collect(DISTINCT {ref: o.ref, name: o.name}) AS orgs, collect(ev) AS ev
 WHERE size(publishers) = size($publishers)
 RETURN org AS organisation_id,
        coalesce($names[org], head([x IN orgs WHERE x.ref = org | x.name]), head([x IN orgs | x.name]), org) AS organisation,
        [x IN orgs | x.ref] AS all_refs,
        publishers, via, [r IN roles WHERE r IS NOT NULL] AS roles,
-       size(acts) AS n_activities, acts[0..$max_ids] AS activity_ids
+       size(acts) AS n_activities, acts[0..$max_ids] AS activity_ids, ev
 ORDER BY n_activities DESC, organisation
 LIMIT $limit
 """
@@ -360,12 +365,18 @@ def shared_partners(publishers, country=None, limit=50):
     Organisations published under several refs are merged with the SAME_AS
     table; a government and its agencies (US vs USAID) stay separate.
 
+    `evidence` is every source row that links the organisation to the
+    publishers' activities: participation rows, transaction link rows with
+    their transaction rows, the activity rows, and the country link rows when
+    `country` is given. It covers all `n_activities`, not only the 20 ids
+    shown in `activity_ids`.
+
     Args:
         publishers: list of 2+ publisher names ["Oxfam GB", "WFP"].
         country: optional hotspot country to restrict activities to.
         limit: max rows (<= 500).
     Returns: rows of organisation_id, organisation, all_refs, publishers, via
-        (participation/funder/recipient), roles, n_activities, activity_ids.
+        (participation/funder/recipient), roles, n_activities, activity_ids, evidence.
     Example: shared_partners(["Oxfam GB", "WFP"], country="South Sudan")
     """
     raw = {"publishers": publishers, "country": country, "limit": limit}
@@ -389,8 +400,10 @@ def shared_partners(publishers, country=None, limit=50):
                   "Agencies are not rolled up into their government (USAID and United States, FCDO and "
                   "United Kingdom are separate rows). Oxfam GB names most funders without an IATI ref, so "
                   "matches depend on the curated SAME_AS table in entities.py."])
-    return _run(SHARED_PARTNERS_CYPHER, params, note,
-                f"No organisation is linked to all of {slugs} here.")
+    out = _run(SHARED_PARTNERS_CYPHER, params, note, f"No organisation is linked to all of {slugs} here.")
+    for r in out["rows"]:
+        r["evidence"] = sorted({x for ids in r.pop("ev") for x in ids if x})
+    return out
 
 
 TOP_FUNDERS_CYPHER = """

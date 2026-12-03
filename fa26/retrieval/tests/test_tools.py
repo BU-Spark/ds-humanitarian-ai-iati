@@ -333,23 +333,30 @@ def test_money_tools_carry_evidence(csv):
 
 # -------------------------------------------------- shared_partners --
 def pandas_shared(csv, slugs, code=None):
-    act, part, txe, tx, rep = csv["act"], csv["part"], csv["txe"], csv["tx"], csv["rep"]
+    act, part, txe, tx, rep, tc = csv["act"], csv["part"], csv["txe"], csv["tx"], csv["rep"], csv["tc"]
     pub = act.set_index("iati_identifier").publisher
-    links = part[["org_ref", "iati_identifier"]].copy()
-    te = txe.merge(tx[["tx_id", "iati_identifier"]], on="tx_id")[["org_ref", "iati_identifier"]]
+    act_row = act.set_index("iati_identifier").source_id
+    # each link with the CSV rows that state it: the participation row, or the edge row plus its transaction row
+    links = part[["org_ref", "iati_identifier"]].assign(ev=[[s] for s in part.source_id])
+    te = txe.merge(tx[["tx_id", "iati_identifier", "source_id"]], on="tx_id", suffixes=("", "_tx"))
+    te = te[["org_ref", "iati_identifier"]].assign(ev=[[e, t] for e, t in zip(te.source_id, te.source_id_tx)])
     links = __import__("pandas").concat([links, te])
     links["publisher"] = links.iati_identifier.map(pub)
     links = links[links.publisher.isin(slugs)]
+    country_rows = {}
     if code:
         keep = set(act[act.countries.apply(lambda cc: code in cc)].iati_identifier)
         links = links[links.iati_identifier.isin(keep)]
+        country_rows = tc[tc.country_code == code].groupby("iati_identifier").source_id.apply(list).to_dict()
+    links["ev"] = [ev + [act_row[i]] + country_rows.get(i, []) for ev, i in zip(links.ev, links.iati_identifier)]
     links["org"] = links.org_ref.map(canon)
     excl = set(E.PLACEHOLDERS)
     for s in slugs:
         ref = rep[rep.iati_identifier.isin(act[act.publisher == s].iati_identifier)].org_ref.iloc[0]
         excl |= {ref, *E.SAME_AS.get(ref, [])}
     links = links[~links.org.isin(excl) & ~links.org_ref.isin(excl)]
-    g = links.groupby("org").agg(pubs=("publisher", lambda s: set(s)), n=("iati_identifier", "nunique"))
+    g = links.groupby("org").agg(pubs=("publisher", lambda s: set(s)), n=("iati_identifier", "nunique"),
+                                 ev=("ev", lambda s: sorted({x for ids in s for x in ids})))
     return g[g.pubs.apply(len) == len(slugs)]
 
 
@@ -368,6 +375,18 @@ def test_shared_partners_with_country(csv):
     exp = pandas_shared(csv, ["oxfamgb", "wfp"], "SS")
     r = shared_partners(["Oxfam GB", "WFP"], country="South Sudan", limit=500)
     assert {x["organisation_id"] for x in r["rows"]} == set(exp.index)
+    assert {x["organisation_id"]: x["evidence"] for x in r["rows"]} == exp.ev.to_dict()
+    assert all(any(e.startswith("rel_targets_country.csv") for e in x["evidence"]) for x in r["rows"])
+
+
+def test_shared_partners_evidence_is_complete(csv):
+    exp = pandas_shared(csv, ["oxfamgb", "wfp"])
+    r = shared_partners(["Oxfam GB", "WFP"], limit=500)
+    assert {x["organisation_id"]: x["evidence"] for x in r["rows"]} == exp.ev.to_dict()
+    big = max(r["rows"], key=lambda x: x["n_activities"])       # more activities than activity_ids shows
+    assert big["n_activities"] > len(big["activity_ids"]) == 20
+    assert len([e for e in big["evidence"] if e.startswith("nodes_activities.csv")]) == big["n_activities"]
+    assert "evidence" not in for_model(r)["rows"][0]
 
 
 def test_shared_partners_oxfam_america_has_none():

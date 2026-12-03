@@ -98,8 +98,10 @@ resolve_entity("UK government", "organisation")
 ```
 
 Activity rows carry `iati_identifier` and `publisher`. Aggregate rows carry
-`activity_ids` (first 20) with `n_activities`, and `publishers`, so every
-number is traceable to IATI records. `publisher` values are the slugs
+`activity_ids` (first 20) with `n_activities`, and `publishers`. Every row of
+every tool also cites the CSV rows it was computed from (`evidence` on
+`activities` and `shared_partners`, three lists per row on the money tools,
+see below), so every answer is traceable to IATI records. `publisher` values are the slugs
 `oxfamgb`, `oxfamus`, `wfp`.
 
 **Money and evidence.** The three money tools (`top_funders`,
@@ -149,7 +151,13 @@ providing a transaction (funder) or receiving one (recipient). The
 publishers themselves, their duplicate refs and placeholder refs are
 excluded. Duplicate refs are merged with `entities.SAME_AS`; a government
 and its agencies (United States vs USAID) stay separate rows.
-Columns: `organisation_id, organisation, all_refs, publishers, via, roles, n_activities, activity_ids`.
+Columns: `organisation_id, organisation, all_refs, publishers, via, roles, n_activities, activity_ids, evidence`.
+`evidence` lists every source row that links the organisation to the
+publishers' activities: `rel_participates.csv` rows, `rel_transaction_edges.csv`
+rows with their `nodes_transactions.csv` rows, the `nodes_activities.csv` rows,
+and `rel_targets_country.csv` rows when a country filter was used. It is
+complete for all `n_activities` (a few thousand ids for the largest shared
+donors), while `activity_ids` still shows the first 20 only.
 
 ### `top_funders(country, transaction_types=("Incoming Funds",), year_from=None, year_to=None, limit=10, publisher=None, exclude_self=True)`
 
