@@ -56,7 +56,7 @@ class EngineWithoutDatabase(unittest.TestCase):
                              ("answer", {}, 0, 1, "database"))
             self.assertNotIn("ServiceUnavailable", out["explanation"])
             self.assertIn("not reachable", out["explanation"])
-            out2 = eng.ask("How many activities target Mali?")          # within the back-off window: no new connection
+            out2 = eng.ask("How many activities target Haiti?")         # within the back-off window: no new connection
             self.assertEqual(out2["unavailable"], "database")
             self.assertEqual(cn.call_count, 1)
 

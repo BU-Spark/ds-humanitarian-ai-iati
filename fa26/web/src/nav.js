@@ -144,18 +144,22 @@ function turnKind(a) {
   if (a.chat) return 'chat';                          // greeting, thanks, help or off-topic: a plain reply with example buttons
   if (a.status === 'answer' && !n && !a.error && a.explanation) return 'nomatch';
   if (a.status === 'answer' && (!n || a.error)) return 'failed';
+  if (a.status === 'abstain' && (a.reasons || []).includes('checks_failed')) return 'failed';   // QF-19: retries exhausted
   if (a.status === 'clarify' && (a.reasons || []).includes('topic_scope')) return 'topic';
   return a.status;
 }
 const showsDash = a => turnKind(a) === 'answer' && !isList(a);
 function turnHtml(res) {
   const a = res.answer, t = res.thread || {}, facts = Object.entries(a.facts || {}), k = turnKind(a);
-  const label = {failed: 'Could not answer reliably', nomatch: 'No matching activities found', topic: 'No data field for this topic',
+  const unchecked = k === 'answer' && a.evidence_count === 0;     // no source row cited: never "evidence checked" (W2)
+  const label = {failed: 'Could not answer reliably', nomatch: a.tool === 'kb_search' ? 'No matching activities found' : 'Nothing matched in the data',
+                 topic: 'No data field for this topic',
+                 answer: unchecked ? 'Answered · no source rows cited' : undefined,
                  unavailable: {database: 'Database not reachable', internal: 'Something went wrong'}[a.unavailable] || 'Service not reachable'}[k]
     || STATUS_TXT[a.status] || esc(a.status);
   const cls = k === 'failed' ? 'stop' : k === 'answer' ? 'ok' : 'warn';
   const opts = (t.options || []).filter(o => typeof o === 'string' && o.trim());
-  const expl = k === 'failed' ? FAIL_MSG : (a.explanation || '');
+  const expl = k === 'failed' ? (a.status === 'abstain' && a.explanation ? a.explanation : FAIL_MSG) : (a.explanation || '');
   let body = k === 'chat' ? '' : `<span class="tstat ${cls}">${label}</span>`;
   if (k === 'answer') {
     if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
@@ -171,7 +175,7 @@ function turnHtml(res) {
   if ((a.reasons || []).length || detail) body += `<details class="tdetail"><summary>Details</summary>${
     detail ? `<p>${esc(detail)}</p>` : ''}${(a.reasons || []).length ? `<div class="reasons">${a.reasons.map(r => `<code>${esc(r)}</code>`).join('')}</div>` : ''}</details>`;
   if (showsDash(a)) body += `<button type="button" class="showdash">Show the evidence dashboard</button>`;
-  if (k === 'answer' && t.confirm && showsDash(a)) body += `<div class="confirm"><span>Is this what you were looking for?</span>${
+  if (k === 'answer' && !unchecked && t.confirm && showsDash(a)) body += `<div class="confirm"><span>Is this what you were looking for?</span>${
     ['Yes, open the dashboard', 'Not quite'].map(o => `<button type="button" data-opt="${esc(o)}" data-for="${esc(a.id)}">${esc(o)}</button>`).join('')}</div>`;
   if ((t.fills || []).length) body += `<div class="fills">${t.fills.map(f => `<button type="button" data-fill="${esc(f.fill)}">${esc(f.label)}</button>`).join('')}</div>`;
   const sugs = (t.suggestions || []).filter(o => typeof o === 'string' && o.trim());

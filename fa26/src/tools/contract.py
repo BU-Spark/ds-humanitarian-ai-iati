@@ -85,14 +85,25 @@ def scalar_kind(question: str) -> str | None:
     return None
 
 
-def normalise_facts(facts: dict, question: str, legacy: bool = False) -> dict:
-    """Rename the key of a single-fact answer to the contract's scalar key when the question is scalar.
-    Multi-fact answers (per publisher, per currency, per year) are left alone; legacy Q01-Q20 keep
-    their original contracts."""
+# tools whose single fact IS the scalar the question asks for (a count, a total, a date). A list or group tool
+# (shared partners, top funders, activity lists, kb_search, per-publisher counts) returns one fact per item: its one
+# fact is an item's value (an activity count, a funder's amount), never the answer to "how many" (QF-16).
+SCALAR_TOOLS = {"count_activities", "count_transactions", "count_organisations", "count_locations",
+                "count_activities_by_sector", "transaction_total", "budget_total", "date_extreme",
+                "rt_transaction_totals", "free_cypher"}
+_KEY_CURRENCY = re.compile(r"\s\[[A-Z]{3}\]$")
+
+
+def normalise_facts(facts: dict, question: str, legacy: bool = False, tool: str | None = None) -> dict:
+    """Rename the key of a single-fact answer to the contract's scalar key when the question is scalar and the tool
+    returns a scalar. Multi-fact answers (per publisher, per currency, per year) are left alone; legacy Q01-Q20 keep
+    their original contracts; a key carrying a currency ('X [USD]') is never renamed (the currency would be lost)."""
     if legacy or not facts or len(facts) != 1:
         return facts
+    if tool is not None and tool not in SCALAR_TOOLS:
+        return facts
     key = next(iter(facts))
-    if key in SCALAR_KEYS or _CURRENCY.match(key):
+    if key in SCALAR_KEYS or _CURRENCY.match(key) or _KEY_CURRENCY.search(key):
         return facts
     kind = scalar_kind(question)
     return {kind: facts[key]} if kind else facts
@@ -105,7 +116,7 @@ V1_REASONS = ["NEEDS_DATA_MISSING", "HISTORY_UNAVAILABLE", "FUNDING_DEFINITION_R
 
 # reason codes emitted only by deterministic gates, never offered to the planner (its prompt is unchanged):
 # topic_scope = an aggregate over a topic the data has no field for (tools/qframe.py, Q3/Q4).
-GATE_REASONS = ["topic_scope"]
+GATE_REASONS = ["topic_scope", "filter_unsupported", "checks_failed"]
 
 
 def invalid_reasons(reasons, vocabulary) -> list[str]:

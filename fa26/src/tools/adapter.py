@@ -65,7 +65,7 @@ class ToolCoverage(ToolError):
 # the one place where tool messages are classified as out-of-coverage
 _COVERAGE_PATTERNS = [re.compile(p, re.I) for p in (
     r"unknown hotspot country",                       # kb/search.py
-    r"is not one of the 13 hotspot countries",        # retrieval resolve_entity (country)
+    r"is not one of the \d+ hotspot countries",       # retrieval resolve_entity (country), templates.validate_args
     r"does not appear in this graph",                 # retrieval resolve_entity (organisation)
     r"which is not one of\s+the three publishers",     # retrieval tools._publisher
 )]
@@ -309,8 +309,9 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
         raise (ToolCoverage if is_coverage_error(note) else ToolError)(note)
     rows = rows_to_facts(name, res, measure, index)
     if status == "no_results":
-        if name in MONEY_TOOLS:   # benchmark convention: a zero cites the tables searched
+        if name == "rt_transaction_totals":   # a true scalar zero cites the tables searched (benchmark convention)
             rows = [{"key": "total", "value": 0, "evidence": sorted(res.get("evidence") or [])}]
+        # top funders / funding over time with no rows: no rows (an explicit no-match answer upstream), not "total 0"
     coverage = res.get("coverage_note") or ""
     if name == "rt_shared_partners" and not all(r.get("evidence") for r in res.get("rows") or []):
         coverage = (coverage + " | evidence limited to the first 20 activities per organisation").strip(" |")

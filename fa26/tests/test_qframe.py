@@ -173,7 +173,8 @@ class EngineQFrameTests(unittest.TestCase):
                          ("answer", "aggregate", None, []))
         eng, calls = self.make([plan("count_activities", {})])     # an option button sent as the next turn
         out = eng.ask("Count activities in Somalia classified under Basic nutrition")
-        self.assertNotEqual(out["status"], "clarify")
+        self.assertNotIn("topic_scope", out.get("reasons") or [])  # not topic-gated (the fake plan omits the country:
+        # QF-15 then asks instead of answering the all-country count)
 
 
 
@@ -238,7 +239,9 @@ class ReviewV2Tests(unittest.TestCase):
                    "MATCH (t:Transaction) WHERE t.date >= date('2020-01-01') RETURN count(t)"):
             self.assertFalse(qframe.is_bound(y, view(cy)), cy)
         self.assertTrue(qframe.is_bound(y, view("MATCH (t:Transaction) WHERE t.date.year = 2019 RETURN count(t)")))
-        self.assertTrue(qframe.is_bound(y, view("MATCH (t:Transaction) WHERE t.date < date('2020-01-01') RETURN count(t)")))
+        # QF-14 (2026-12-03): 'dated 2019' needs both bounds; an upper bound alone counts every earlier year too
+        self.assertFalse(qframe.is_bound(y, view("MATCH (t:Transaction) WHERE t.date < date('2020-01-01') RETURN count(t)")))
+        self.assertTrue(qframe.is_bound(y, view("MATCH (t:Transaction) WHERE t.date >= date('2019-01-01') AND t.date < date('2020-01-01') RETURN count(t)")))
         self.assertTrue(qframe.is_bound(y, qframe.plan_view("count_transactions", {"date_from": "2019-01-01", "date_to": "2020-01-01"})))
         self.assertFalse(qframe.is_bound(y, qframe.plan_view("count_transactions", {"date_from": "2020-01-01"})))
 
@@ -384,7 +387,11 @@ class ReviewV3Tests(unittest.TestCase):
         fr = qframe.frame("How many WFP activities target Yemen in 2021?")
         cy = ("MATCH (a:Activity {publisher: $pub})-[:TARGETS]->(c:Country {code: $cc}) WHERE a.start_date >= date($from) "
               "RETURN 'count' AS key, count(a) AS value, collect(a.source_id) AS evidence")
-        self.assertIsNone(qframe.check_plan(fr, "free_cypher", {"pub": "wfp", "cc": "YE", "from": "2021-01-01"}, cy)["action"])
+        # 'in 2021' with only a lower bound counts 2021 onwards: not bound (QF-14); both bounds or an unresolved
+        # parameter are accepted
+        self.assertEqual(qframe.check_plan(fr, "free_cypher", {"pub": "wfp", "cc": "YE", "from": "2021-01-01"}, cy)["action"], "retry")
+        cy2 = cy.replace("WHERE a.start_date >= date($from)", "WHERE a.start_date >= date($from) AND a.start_date < date($to)")
+        self.assertIsNone(qframe.check_plan(fr, "free_cypher", {"pub": "wfp", "cc": "YE", "from": "2021-01-01", "to": "2022-01-01"}, cy2)["action"])
         self.assertIsNone(qframe.check_plan(fr, "free_cypher", {}, cy)["action"])          # unresolved: accepted
         r = qframe.check_plan(fr, "free_cypher", {"pub": "wfp", "cc": "SO", "from": "2021-01-01"}, cy)
         self.assertEqual(r["action"], "retry")                                             # resolved to the wrong country

@@ -86,7 +86,8 @@ class EngineFix3Tests(unittest.TestCase):
                 mock.patch("tools.qframe.gate", return_value=(None, None)):     # gate off: Rule 2 alone (see above)
             eng, calls = self.make([kb] * 3)
             out = eng.ask(self.Q_COUNT)
-        self.assertEqual((out["status"], out["facts"], out["model_calls"]), ("answer", {}, 3))
+        # QF-19 (2026-12-03): checks still failing after every retry is not an answer: abstain checks_failed
+        self.assertEqual((out["status"], out["facts"], out["model_calls"], out["reasons"]), ("abstain", {}, 3, ["checks_failed"]))
         self.assertIn("cannot answer counts or money", out["error"])
         self.assertEqual((run_kb.call_count, calls), (0, []))
         self.assertTrue(out["checks"])

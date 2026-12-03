@@ -817,7 +817,49 @@ def _wb(term, s):
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", s or "") is not None
 
 
-def is_bound(span, view) -> bool:
+_LOWER_KEYS = ("date_from", "start_from", "year_from")
+_UPPER_KEYS = ("date_to", "start_to", "year_to", "actual_start_before", "actual_end_before")
+
+
+def _open_range(y: int, text: str) -> bool:
+    """The question itself makes the period open on one side: 'since 2022', 'from 2020', 'after 2019', 'before 2020',
+    'until 2023', '2021 onwards'. Then a one-sided bound is what was asked."""
+    t = norm(text or "")
+    Y = str(y)
+    return bool(re.search(rf"\b(since|from|after|starting(?: in| from)?|beginning(?: in)?|before|until|till|up to|by|"
+                          rf"through|prior to|no later than|depuis|apres|avant|jusqu'?a|desde|antes de|hasta)\s+"
+                          rf"(?:the\s+)?(?:end of\s+|start of\s+|beginning of\s+)?(?:year\s+)?{Y}\b", t)
+                or re.search(rf"\b{Y}\s+(?:onwards?|on|and later|or later|and earlier|or earlier)\b", t))
+
+
+def _year_bound(y: int, view, text: str = "") -> bool:
+    """A year span ('in 2022') is bound only by a plan that restricts to that whole year: equality, or a lower AND an
+    upper bound that together cover exactly that year. A one-sided bound counts only when the question itself is open
+    on that side (_open_range). Closes the gap where date_from=2022-01-01 alone answered 'in 2022' (QF-14)."""
+    Y, lo_d, hi_d, end_d = str(y), f"{y}-01-01", f"{y + 1}-01-01", f"{y}-12-31"
+    near = {Y, str(y - 1), str(y + 1), lo_d, hi_d, end_d, f"{y - 1}-12-31"}
+    open_ = _open_range(y, text)
+    if not view["free"]:
+        items = [(k, x) for k, xs in view["args"].items() for x in xs]
+        lower = any(k in _LOWER_KEYS and x in (Y, lo_d) for k, x in items)
+        upper = any(k in _UPPER_KEYS and x in (Y, hi_d, end_d) for k, x in items)
+        exact = any(k not in _LOWER_KEYS + _UPPER_KEYS and (x == Y or x.startswith(Y + "-")) for k, x in items)
+        if exact or (lower and upper):
+            return True
+        return open_ and any(k in _LOWER_KEYS + _UPPER_KEYS and x in near for k, x in items)
+    fl = [(p, op, l) for p, op, l in view["filters"] if p.endswith(("year", "date")) or p in ("date", "year")]
+    if any(l.startswith("$") for _, _, l in fl):
+        return True                                       # an unresolved parameter: its value is the plan's
+    exact = any(op in ("=", "==") and l == Y for _, op, l in fl) or any(l == Y or l.startswith(Y + "-")
+                                                                        for _, l in view.get("text_matches", []))
+    lower = any((op == ">=" and l in (Y, lo_d)) or (op == ">" and l in (str(y - 1), f"{y - 1}-12-31")) for _, op, l in fl)
+    upper = any((op == "<" and l in (str(y + 1), hi_d)) or (op == "<=" and l in (Y, end_d)) for _, op, l in fl)
+    if exact or (lower and upper):
+        return True
+    return open_ and any(l in near for _, _, l in fl)
+
+
+def is_bound(span, view, text: str = "") -> bool:
     kind, val = span["kind"], span["value"]
     free = view["free"]
     if kind == "code_value":
@@ -850,13 +892,7 @@ def is_bound(span, view) -> bool:
         return (_filt_any(view, None, lambda p, op, l: hit(norm(l)))
                 or any(hit(norm(l)) or part(norm(l)) for _, l in view["text_matches"]))
     if kind == "year":
-        y = str(val)
-        ends = ("_to", "_before")
-        if not free:
-            return _args_any(view, None, lambda k, x: x == y or x.startswith(y + "-")
-                             or (x == f"{val + 1}-01-01" and k.endswith(ends)))
-        return _filt_any(view, None, lambda p, op, l: l.startswith(y + "-") or (l == y and p.endswith("year"))
-                         or (l == f"{val + 1}-01-01" and op == "<"))
+        return _year_bound(int(val), view, text)
     if kind == "date":
         if not free:
             return _args_any(view, None, lambda k, x: x == val)
@@ -1057,9 +1093,24 @@ def render_plan(tool, args) -> str | None:
         return None
 
 
+FILTER_REASON = "filter_unsupported"
+SOFT_KINDS = {"attribute"}       # regex binding on field names is loose; a clarify there would over-ask
+
+
+def unapplied_clarify(fr: dict, tool, unbound: list) -> dict:
+    """The plan cannot apply a value the question states (after one retry). Say which, and ask; never answer a
+    different question. Options: the same question with that value left out is not offered on purpose (it would be a
+    different question the user did not ask); the user restates."""
+    what = ", ".join(f"'{s['text']}' ({_KIND_WORD.get(s['kind'], s['kind'].replace('_', ' '))})" for s in unbound)
+    expl = (f"The answer I could build does not apply {what} from your question, so it would answer a different "
+            f"question. Could you rephrase it, or say whether you want the figure without that filter?")
+    return {"reasons": [FILTER_REASON], "explanation": expl, "options": []}
+
+
 KB_UNBINDABLE = {"status", "year", "date", "currency", "transaction_type", "role", "sector", "sdg", "attribute", "code_value"}
 KB_NEVER = {"status", "year", "date", "currency", "transaction_type", "role"}
-_KIND_WORD = {"status": "status", "year": "year", "date": "date", "currency": "currency", "transaction_type": "transaction type",
+_KIND_WORD = {"country": "country", "country_outside": "country", "publisher": "organisation", "organisation": "organisation",
+              "status": "status", "year": "year", "date": "date", "currency": "currency", "transaction_type": "transaction type",
               "role": "participation role", "sector": "sector", "sdg": "SDG", "attribute": "field", "code_value": "code"}
 
 
@@ -1121,7 +1172,7 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
         res.update(action="topic_clarify", clarify=topic_clarify(topic, fr, kb_hits(topic, fr)))
         res["notes"].append(f"Q4: aggregate with topic/names {topic!r} answered by {tool} binding none of them -> clarify topic_scope")
         return res
-    unbound = [s for s in fr["_spans"] if not is_bound(s, view)]
+    unbound = [s for s in fr["_spans"] if not is_bound(s, view, fr.get("_text") or "")]
     if tool == "kb_search":
         # the keyword search reads sector and organisation names as text: a span whose words are in the query is
         # searched for ("food assistance for assets" names the sector 'Food assistance' and is one topic phrase)
@@ -1154,8 +1205,13 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
             return res
     if unbound:
         desc = ", ".join(f"'{s['text']}' ({s['kind'].replace('_', ' ')})" for s in unbound)
-        if retried:
-            res["notes"].append(f"Q4: still unbound after one retry: {desc} (unchanged)")
+        hard = [s for s in unbound if s["kind"] not in SOFT_KINDS]
+        if retried and hard:
+            # a stated value the plan still does not apply is never dropped silently (QF-15): ask instead
+            res.update(action="clarify", clarify=unapplied_clarify(fr, tool, hard))
+            res["notes"].append(f"Q4: still unbound after one retry: {desc} -> clarify {FILTER_REASON}")
+        elif retried:
+            res["notes"].append(f"Q4: still unbound after one retry: {desc} (loose binding kind, unchanged)")
         else:
             res.update(action="retry", error=f"The question states {desc}, but the plan does not apply it. Add it as a "
                                              f"tool argument or a filter, or clarify.")

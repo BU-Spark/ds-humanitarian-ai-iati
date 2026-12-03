@@ -143,7 +143,7 @@ class S(TypedDict, total=False):
     raw: str; status: str; reasons: list; explanation: str; tool: Optional[str]; args: dict; cypher: str
     error: Optional[str]; retries: int; rows: list; facts: dict; model_calls: int; timings: dict
     tokens: dict; cache: dict; plan_out: dict; checks: list; coverage_error: Optional[str]
-    frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool
+    frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool; no_match: bool
     list_total: Optional[int]; db_unavailable: bool; unavailable_kind: str; chat: str; after_clarify: bool
 
 
@@ -297,6 +297,44 @@ def db_down(st, e):
             "checks": list(st.get("checks") or []) + [f"database unavailable: {type(e).__name__}: {str(e)[:200]}"]}
 
 
+# ------------------------------------------------------------------------------ deterministic plan rules --
+CANONICAL_NOTE = "plan: shared_partners rewritten to rt_shared_partners (one definition of shared partners: SAME_AS-merged refs, participants, funders and recipients, the publishers themselves excluded)"
+
+
+def canonical_plan(p: dict) -> tuple[dict, list]:
+    """Two tools answer 'shared partners' with different definitions (template: raw refs, participation only, the
+    publishers themselves included; rt_shared_partners: refs merged, funders and recipients too, self excluded). The
+    answer must not depend on which one the planner picks (QF-18): the template is rewritten to the retrieval tool.
+    The planner prompt is unchanged."""
+    if p.get("status") == "answer" and p.get("tool") == "shared_partners":
+        a = dict(p.get("args") or {})
+        pubs = [x for x in (a.get("publisher_a"), a.get("publisher_b")) if x]
+        return {**p, "tool": "rt_shared_partners", "args": {"publishers": pubs}}, [CANONICAL_NOTE]
+    return p, []
+
+
+DETERMINISTIC_EMPTY_OK = True     # a template / rt_* / kb_search returning no rows is a result, not a failure (QF-19)
+FAILED_TEXT = ("I could not build a query for this question that passed the checks, so no number is shown. "
+               "Asking it in a simpler or more specific form may help.")
+
+
+def no_match_text(tool, args) -> str:
+    line = qframe.render_plan(tool, args)
+    what = (line[0].lower() + line[1:]) if line else "this question"
+    return f"Nothing in the data matches {what}. The query ran and found no rows."
+
+
+def zero_without_evidence(rows) -> bool:
+    """Every value is a number equal to 0 and no row cites anything: such a zero cannot be told apart from a filter
+    that matched nothing (W2). A true zero cites the tables searched ('manifest:<table>.csv')."""
+    def zero(v):
+        try:
+            return float(v) == 0
+        except (TypeError, ValueError):
+            return False
+    return bool(rows) and all(zero(r.get("value")) and not (r.get("evidence") or []) for r in rows)
+
+
 def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_retries=2, cache=None):
     """LangGraph: plan -> template | free -> format, with retry on a failed check (same graph shape as notebook 06).
 
@@ -314,7 +352,11 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         if cache is not None and not st.get("error") and plan_key(st) in cache["plan"]:
             p = cache["plan"][plan_key(st)]
             hits["plan"] = True
-            return q4_check(st, kb_count_money_check(st, g1_span_check(st, {**copy.deepcopy(p), "error": None, "rows": [], "plan_out": p, "cache": hits})))
+            cp, notes = canonical_plan(copy.deepcopy(p))
+            res = q4_check(st, kb_count_money_check(st, g1_span_check(st, {**cp, "error": None, "rows": [], "plan_out": p, "cache": hits})))
+            if notes:
+                res["checks"] = list(res.get("checks") or st.get("checks") or []) + notes
+            return res
         human = f"Question {st['qid']}: {st['question']}\nContract: {st.get('contract', '')}\nValue type: {st.get('value_type', 'auto')}"
         if st.get("error"):
             if str(st["error"]).startswith("unparseable JSON"):
@@ -333,8 +375,11 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             if not st["qid"].startswith("Q"): reasons = single_v2_reason(reasons, status)
             err = None if status != "answer" or tool else "no tool chosen"
             p = {"raw": text, "status": status, "reasons": reasons, "explanation": expl, "tool": tool, "args": args, "cypher": cypher}
-            res = q4_check(st, kb_count_money_check(st, g1_span_check(st, {**p, "args": copy.deepcopy(args), "error": err, "rows": [],
+            cp, notes = canonical_plan(copy.deepcopy(p))
+            res = q4_check(st, kb_count_money_check(st, g1_span_check(st, {**cp, "args": copy.deepcopy(cp["args"]), "error": err, "rows": [],
                                       "model_calls": st.get("model_calls", 0) + 1, "tokens": tok, "plan_out": copy.deepcopy(p)})))
+            if notes:
+                res["checks"] = list(res.get("checks") or st.get("checks") or []) + notes
             if info.get("plans_in_reply"):
                 res["checks"] = list(res.get("checks") or st.get("checks") or []) + [
                     f"plan: parsed from a reply with extra text ({info['plans_in_reply']} plan object(s) found); the last one was used"]
@@ -354,12 +399,22 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             res, hit = cached_result(key, lambda: run_any(run_cypher, st["tool"], st["args"]))
             if hit: st_cache = dict(st.get("cache") or {}); st_cache["result"] = True
             else: st_cache = st.get("cache") or {}
-            fr = st.get("frame") or {}
-            if st["tool"] == "kb_search" and not res["rows"] and fr.get("intent") == "list" and fr.get("topic"):
-                # list + topic, zero keyword hits: an answer with no facts and the language caveat (no retry, no raw error)
+            if st["tool"] == "kb_search" and not res["rows"]:
+                # zero keyword hits: an answer with no facts and the language caveat (no retry, no raw error)
                 return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache, "error": None,
                         "kb_no_match": True, "explanation": kb_no_match_text(st, res["params"]),
-                        "checks": list(st.get("checks") or []) + ["Q3: list over a topic, kb_search found 0 rows -> no-match answer"]}
+                        "checks": list(st.get("checks") or []) + ["kb_search found 0 rows -> no-match answer (no retry)"]}
+            if zero_without_evidence(res["rows"]):
+                # a zero that cites nothing cannot be told apart from a filter that matched nothing (W2): not an
+                # answer. The planner may pick a tool that cites the tables searched; if not, it ends as checks_failed
+                return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
+                        "error": f"{st['tool']} returned 0 with no evidence (no source row and no searched table cited)"}
+            if not res["rows"]:
+                # a deterministic tool ran and matched nothing: that is the result. No retry (a retry only pushes the
+                # planner to another definition) (QF-19)
+                return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache, "error": None,
+                        "no_match": True, "explanation": no_match_text(st["tool"], st.get("args")),
+                        "checks": list(st.get("checks") or []) + [f"{st['tool']} returned no rows -> no-match answer (no retry)"]}
             list_total = None
             if st["tool"] == "kb_search" and res["rows"]:
                 prm = res["params"]       # how many match in all, with the same query and filters (kb.search.count)
@@ -369,7 +424,7 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                 list_total = raw_total if isinstance(raw_total, int) else qframe.kb_count(
                     prm.get("query"), prm.get("country"), prm.get("publisher"))
             return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
-                    "error": None if res["rows"] or st.get("value_type") == "decimal" else "tool returned no rows"}
+                    "error": None}
         except ToolClarification as e:
             ids = [str(c.get("id") or c.get("code") or c.get("ref") or "") if isinstance(c, dict) else str(c) for c in e.candidates]
             scope = "country_scope" if ids and all(len(i) == 2 and i.isupper() for i in ids) else "organisation_scope"
@@ -399,7 +454,12 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                 return {"rows": [], "error": f"free_cypher must return key, value, evidence; got {sorted(r)}"}
         ev_err = evidence_error(rows)
         if ev_err: return {"rows": [], "error": ev_err}
-        return {"rows": rows, "cache": st_cache, "error": None if rows or st.get("value_type") == "decimal" else "free_cypher returned no rows"}
+        if not rows or zero_without_evidence(rows):
+            return {"rows": [], "cache": st_cache,
+                    "error": ("free_cypher returned no rows or a zero with no evidence. For a true zero return one row "
+                              "{key: 'total' or 'count', value: 0, evidence: ['manifest:<table>.csv', ...]} naming every "
+                              "table searched; otherwise fix the query.")}
+        return {"rows": rows, "cache": st_cache, "error": None}
 
     def format_(st):
         if cache is not None and not st.get("error") and st.get("plan_out"):
@@ -408,12 +468,16 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
             out = coverage_abstain(st, st["coverage_error"]); out.pop("rows")
             out["checks"].append(f"F: retries ended on an out-of-coverage error ({st['error'][:200]})")
             return out
+        if st["status"] == "answer" and st.get("error") and not st.get("db_unavailable"):
+            # checks still failing after every retry: not an answer (ANS-4). The reason is in checks; no facts
+            return {"facts": {}, "status": "abstain", "reasons": ["checks_failed"], "explanation": FAILED_TEXT,
+                    "checks": list(st.get("checks") or []) + [f"F: retries exhausted ({str(st['error'])[:200]}) -> abstain checks_failed"]}
         if st["status"] != "answer" or st.get("error"): return {"facts": {}}
-        if st.get("kb_no_match"): return {"facts": {}}
-        rows = st.get("rows") or [{"key": "total", "value": 0, "evidence": []}]
+        if st.get("kb_no_match") or st.get("no_match"): return {"facts": {}}
+        rows = st.get("rows") or []
         for r in rows: r["evidence"] = clean_evidence(r.get("evidence"))[0]
-        facts = rows_to_facts(rows, st.get("value_type", "auto"))
-        return {"facts": normalise_facts(facts, st["question"], legacy=st["qid"].startswith("Q"))}
+        facts = rows_to_facts(rows, st.get("value_type", "auto")) if rows else {}
+        return {"facts": normalise_facts(facts, st["question"], legacy=st["qid"].startswith("Q"), tool=st.get("tool"))}
 
     def after_plan(st):
         if st["status"] != "answer": return "format"
@@ -624,6 +688,7 @@ class Engine:
                "options": (st.get("options") or []) if status == "clarify" or st.get("chat") else [],
                "chat": st.get("chat"),
                "list_total": st.get("list_total") if status == "answer" else None,
+               "no_match": bool(status == "answer" and (st.get("no_match") or st.get("kb_no_match"))),
                "unavailable": "database" if st.get("db_unavailable") else st.get("unavailable_kind"),
                "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
                                 if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,

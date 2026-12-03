@@ -119,9 +119,12 @@ class EngineG1FTests(unittest.TestCase):
             self.assertEqual(eng.ask("Which projects run school meals in Niger?")["status"], "abstain")
 
     def test_other_failures_keep_failed_answer_shape(self):
+        # QF-19 (2026-12-03): a template that ran and matched nothing is a no-match answer, not a retry
         eng, _ = self.make([plan("count_activities", {"publisher": "wfp"})] * 3, rows=[])
         out = eng.ask("How many WFP activities are there?")
-        self.assertEqual((out["status"], out["facts"], out["error"]), ("answer", {}, "tool returned no rows"))
+        self.assertEqual((out["status"], out["facts"], out["error"], out["no_match"], out["model_calls"]),
+                         ("answer", {}, None, True, 1))
+        self.assertIn("found no rows", out["explanation"])
 
     def test_question_without_entities_unchanged(self):
         eng, calls = self.make([plan("count_activities", {})])

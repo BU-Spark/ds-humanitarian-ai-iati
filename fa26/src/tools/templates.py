@@ -425,6 +425,10 @@ def validate_args(name: str, args: dict) -> dict:
             v = str(v).strip()
             if "pattern" in s and not re.match(s["pattern"], v):
                 raise ValueError(f"{name}: {p}={v!r} does not match {s['pattern']}")
+            if p == "country_code":
+                from config import HOTSPOTS
+                if v not in HOTSPOTS:     # outside coverage: a coverage abstain, never a confident 0 (QF-17)
+                    raise ValueError(f"{name}: country_code {v!r} is not one of the {len(HOTSPOTS)} hotspot countries")
         out[p] = v
     return out
 
