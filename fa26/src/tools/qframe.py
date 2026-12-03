@@ -98,6 +98,7 @@ eu avait avaient
 # domain nouns and verbs that never narrow the question (the snapshot is a set of hunger-related activities)
 GENERIC = set("""
 still currently now already yet
+hey hi hello hiya yo sup hola bonjour please pls thanks thank ok okay well so oh hmm
 project projects programme programmes program programs activity activities organisation organisations organization
 organizations org orgs publisher publishers data dataset snapshot record records recorded report reports reported
 reporting entry entries row rows item items total number count amount amounts sum value values money funding funds fund

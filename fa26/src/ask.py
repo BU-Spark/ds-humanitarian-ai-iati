@@ -162,7 +162,7 @@ class S(TypedDict, total=False):
     frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool; no_match: bool
     exec_params: Optional[dict]; coverage_note: Optional[str]; list_truncated: bool
     list_total: Optional[int]; db_unavailable: bool; unavailable_kind: str; chat: str; after_clarify: bool
-    intent: Optional[str]
+    intent: Optional[str]; chat_detail: Optional[str]
 
 
 ROUTES = ("auto",)  # routes open to callers; "template_only" and "free_cypher_only" are reserved for the comparison view
@@ -544,8 +544,26 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         facts = rows_to_facts(rows, st.get("value_type", "auto")) if rows else {}
         return {"facts": normalise_facts(facts, st["question"], legacy=st["qid"].startswith("Q"), tool=st.get("tool"))}
 
+    def reply(st):
+        """One place for what a non-answer turn says (QF-21, 2026-12-03). The planner read the intent; the words shown
+        are fixed text, never model-written. greeting / help / off_topic: the fixed reply of that kind; if the user
+        named a country or publisher of this dataset, the reply says it is in the data and offers questions about it.
+        A turn whose words carry another data value (a year, a sector, an amount) keeps the planner's own abstain."""
+        if st.get("status") != "abstain" or st.get("chat") or st.get("intent") not in ("greeting", "help", "off_topic"):
+            return {}
+        if (st.get("frame") or {}).get("intent", "lookup") != "lookup":
+            return {}                     # a count, total or list question is never answered with small talk
+        spans_ = [s for s in ((st.get("frame") or {}).get("_spans") or [])]
+        named = [s for s in spans_ if s.get("kind") in ("country", "publisher")]
+        r = turns.mention_reply(named) if named else None
+        if r is None and len(named) != len(spans_):
+            return {}
+        r = r or turns.reply(st["intent"])
+        return {"chat": r["chat"], "explanation": r["explanation"], "options": r["options"], "chat_detail": st.get("explanation"),
+                "checks": list(st.get("checks") or []) + [f"R: intent {st['intent']} (planner) -> fixed reply ({r['chat']})"]}
+
     def after_plan(st):
-        if st["status"] != "answer": return "format"
+        if st["status"] != "answer": return "reply" if st["status"] == "abstain" else "format"
         if st.get("error"): return "retry" if st.get("retries", 0) < max_retries else "format"
         return "free" if st["tool"] == "free_cypher" else "template"
 
@@ -562,7 +580,10 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
     g.set_entry_point("frame")
     g.add_conditional_edges("frame", lambda st: "format" if st.get("status") in ("clarify", "abstain") or st.get("chat") else "plan",
                             {"format": "format", "plan": "plan"})
-    g.add_conditional_edges("plan", after_plan, {"format": "format", "retry": "retry", "free": "free", "template": "template"})
+    g.add_node("reply", reply)
+    g.add_edge("reply", "format")
+    g.add_conditional_edges("plan", after_plan, {"format": "format", "reply": "reply", "retry": "retry", "free": "free",
+                                                 "template": "template"})
     g.add_conditional_edges("template", after_exec, {"retry": "retry", "format": "format"})
     g.add_conditional_edges("free", after_exec, {"retry": "retry", "format": "format"})
     g.add_edge("retry", "plan"); g.add_edge("format", END)
@@ -701,7 +722,7 @@ class Engine:
 
     def __init__(self, model: str = DEFAULT_MODEL, env_path: Path = FA26 / ".env", run_cypher=None, llm=None,
                  snapshot_dir: Path = SNAPSHOT_DIR, cache: bool = False, eager_db: bool = False,
-                 prompt_cache: bool = False):
+                 prompt_cache: bool | None = None):
         """eager_db: connect now and raise if the database is down (benchmark runs fail fast instead of recording
         every question as a failed answer); the web server leaves it False so the site works without the database."""
         load_dotenv(env_path, override=False)
@@ -714,6 +735,8 @@ class Engine:
                 self._db["connect"]()
         self.run_cypher = run_cypher
         self.cache = {"plan": BoundedCache(), "result": BoundedCache()} if cache else None
+        if prompt_cache is None:                  # evaluations too: IATI_PROMPT_CACHE=1 unless set otherwise (2026-12-03)
+            prompt_cache = os.environ.get("IATI_PROMPT_CACHE", "1") == "1"
         self.router = build_router(self.llm, run_cypher, cache=self.cache,
                                    prompt_cache=prompt_cache and model.startswith("anthropic/") and llm is None)
         self.snapshot_dir = Path(snapshot_dir)
@@ -789,18 +812,8 @@ class Engine:
                "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
                                 if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,
                "path": ("free_cypher" if st.get("tool") == "free_cypher" else "tool") if status == "answer" and st.get("tool") else status}
-        def no_data_span():
-            try:
-                return all(turns.is_off_topic_abstain(f) for f in (out["frame"], qframe.public(qframe.frame(question))))
-            except Exception:                     # the frame failed: never send the question to a fixed reply
-                return False
-        if (status == "abstain" and not out["chat"] and st.get("intent") in ("greeting", "help", "off_topic")
-                and no_data_span()):
-            # the planner read the intent (QF-21); the reply text is fixed, never model-written. A question that carries
-            # any data span is never sent here, whatever intent the planner gave
-            r = turns.reply(st["intent"])
-            out.update(chat=st["intent"], detail=out["explanation"], explanation=r["explanation"], options=r["options"])
-            out["checks"] = list(out["checks"]) + [f"intent {st['intent']} (planner) -> fixed reply"]
+        if st.get("chat_detail"):                  # the planner's own words, shown under Details
+            out["detail"] = st["chat_detail"]
         if (status == "abstain" and not out["chat"] and not prior_texts
                 and turns.off_topic([question, frame_text or question], out["reasons"],
                                     [out["frame"], qframe.public(qframe.frame(question))])):

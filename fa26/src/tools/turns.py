@@ -118,6 +118,34 @@ def classify(text: str):
     return next(k for k in ("help", "goodbye", "thanks", "greeting") if k in found)
 
 
+def mention_reply(spans: list) -> dict | None:
+    """A small-talk or 'do you know X' turn that names a country or publisher of this dataset (2026-12-03, live: "Can I
+    ask something about Haiti?" got a bare abstain): say that X is in the data, with its count from the manifest, and
+    offer questions about X. Fixed text; None when no such span."""
+    try:
+        import dataset
+        sc = dataset.scope()
+    except Exception:
+        return None
+    for s in spans or []:
+        if s.get("kind") == "country" and s.get("value") in sc["countries"]:
+            c = sc["countries"][s["value"]]
+            return {"chat": "mention", "options": [f"How many activities target {c['name']}?",
+                                                    f"Which organisations fund activities in {c['name']}?",
+                                                    f"List WFP activities in {c['name']}"],
+                    "explanation": f"Yes. {c['name']} is one of the {len(sc['countries'])} hunger-hotspot countries in this "
+                                   f"dataset, with {c['activities']} activities. I can answer questions about the aid data "
+                                   f"for {c['name']}, for example:"}
+        if s.get("kind") == "publisher" and s.get("value") in sc["publishers"]:
+            p = sc["publishers"][s["value"]]
+            return {"chat": "mention", "options": [f"How many activities does {p['short']} have per country?",
+                                                    f"Who funds {p['short']} activities?",
+                                                    f"List {p['short']} activities in Somalia"],
+                    "explanation": f"Yes. {p['short']} is one of the publishers in this dataset, with {p['activities']} "
+                                   f"activities. I can answer questions about its aid data, for example:"}
+    return None
+
+
 def reply(kind: str) -> dict:
     return {"chat": kind, "explanation": REPLIES[kind], "options": [] if kind in ("goodbye", "thanks") else list(EXAMPLES)}
 

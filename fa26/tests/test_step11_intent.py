@@ -86,6 +86,17 @@ class Engine(unittest.TestCase):
         out = eng.ask("hey, how many WFP activities are in Mali?")
         self.assertIsNone(out["chat"])
 
+    def test_named_country_gets_a_reply_about_it(self):
+        eng, _ = self.make([plan(None, {}, intent="greeting", status="abstain")])
+        out = eng.ask("Can I ask something about Haiti?")
+        self.assertEqual((out["status"], out["chat"], out["facts"]), ("abstain", "mention", {}))
+        self.assertTrue(out["explanation"].startswith("Yes. Haiti is one of the"))
+        self.assertIn("How many activities target Haiti?", out["options"])
+
+    def test_interjection_is_not_a_topic(self):
+        fr = qframe.frame("hey, how many WFP activities are in Mali?")
+        self.assertIsNone(fr["topic"])
+
     def test_scope_question_uses_the_files(self):
         eng, calls = self.make([plan("dataset_scope", {"what": "countries"}, intent="scope")])
         out = eng.ask("What countries do you have?")
