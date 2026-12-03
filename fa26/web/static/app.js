@@ -643,10 +643,12 @@ function turnHtml(res) {
     || STATUS_TXT[a.status] || esc(a.status);
   const cls = k === 'failed' ? 'stop' : k === 'answer' ? 'ok' : 'warn';
   const opts = (t.options || []).filter(o => typeof o === 'string' && o.trim());
-  const expl = k === 'failed' ? (a.status === 'abstain' && a.explanation ? a.explanation : FAIL_MSG) : (a.explanation || '');
+  const host = typeof a.host_text === 'string' && a.host_text.trim() ? a.host_text.trim() : '';   // the host's words (src/host.py)
+  const expl = host || (k === 'failed' ? (a.status === 'abstain' && a.explanation ? a.explanation : FAIL_MSG) : (a.explanation || ''));
   let body = k === 'chat' ? '' : `<span class="tstat ${cls}">${label}</span>`;
   if (k === 'answer') {
-    if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
+    if (host) body += `<p class="thost">${esc(host)}</p>`;                       // the host introduces the figures below
+    else if (typeof a.sentence === 'string' && a.sentence.trim()) body += `<p class="tsent">${esc(a.sentence)}</p>`;
     const shown = facts.slice(0, isList(a) ? 10 : a.tool === 'dataset_scope' ? 20 : 6);   // the dataset's own lists are short: all of it
     body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a), a.labels)).join('')}</div>`;
     const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);

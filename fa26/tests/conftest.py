@@ -37,3 +37,12 @@ def fixture_env(tmp_path, monkeypatch):
     monkeypatch.setattr(review, "QUEUE", tmp_path / "review" / "queue.csv")
     monkeypatch.setattr(review, "DECISIONS", tmp_path / "review" / "decisions.csv")
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _direct_web_path_by_default(monkeypatch):
+    """Tests of the direct web path run with the conversation host off (IATI_HOST=0); host tests switch it on."""
+    import os
+    if "IATI_HOST" not in os.environ:
+        monkeypatch.setenv("IATI_HOST", "0")
+    yield

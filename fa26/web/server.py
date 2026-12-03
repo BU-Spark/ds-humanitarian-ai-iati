@@ -89,6 +89,31 @@ async def basic_auth(request: Request, call_next):
     return await call_next(request)
 
 
+# IATI_HOST=1 (default): turns go through the conversation host (src/host.py); 0 = the older direct path (fallback)
+_host = None
+
+
+def host():
+    """One shared conversation host over the shared Engine; its checkpointer keeps each thread's messages."""
+    global _host
+    eng = engine()
+    with _lock:
+        if _host is None:
+            from host import Host
+            _host = Host(eng, dataset_dir=GRAPH_DIR)
+        return _host
+
+
+def host_chat_answer(text: str) -> dict:
+    """A turn the host answered in words only (small talk, help, outside the data): no facts, no tool."""
+    import secrets as _s
+    return {"id": f"H{_s.token_hex(4)}", "status": "abstain", "chat": "host", "facts": {}, "reasons": [],
+            "explanation": text, "options": [], "tool": None, "args": {}, "error": None, "checks": [], "frame": None,
+            "list_total": None, "no_match": False, "coverage_note": None, "list_truncated": False, "unavailable": None,
+            "understood_as": None, "sentence": None, "evidence_count": 0, "model_calls": 1, "retries": 0,
+            "tokens": {"in": 0, "out": 0}, "path": "chat"}
+
+
 def engine():
     """One shared Engine, created on first use so the page loads even when Neo4j or the model is unreachable."""
     global _engine
@@ -203,6 +228,8 @@ def ask(body: AskIn, request: Request, response: Response):
             # the follow-up refines the answer the user rejected, not whatever came last (W9)
             history = [t["standalone"] for t in data_turns if t is not target] + [target["standalone"]]
     standalone, rw_usage = question, {"in": 0, "out": 0}
+    if os.environ.get("IATI_HOST", "1") == "1":
+        return host_turn(eng, thread, tid, question, typed, reset, response)
     last = thread["turns"][-1] if thread["turns"] else None
     slots = composed = None
     if last and last["answer"].get("status") == "clarify":
@@ -260,6 +287,46 @@ def ask(body: AskIn, request: Request, response: Response):
             answer["explanation"] = phrase_clarify(answer, meta["options"])
     meta["suggestions"] = pick_suggestions(answer, standalone)     # pre-run follow-ups (scripts/build_suggestions.py)
     meta["confirm"] = confirm_offered(answer)                     # "Is this what you were looking for?" under the answer
+    with THREADS._lock:
+        thread["n"] = thread.get("n", len(thread["turns"])) + 1
+        meta["turn"] = thread["n"]
+    out = {"answer": answer, "views": views, "thread": meta}
+    THREADS.add_turn(thread, {"question": question, "standalone": standalone, **out})
+    return JSONResponse(out, headers={k: v for k, v in response.headers.items() if k.lower() == "set-cookie"})
+
+
+def host_turn(eng, thread, tid, question, typed, reset, response):
+    """One turn through the conversation host: the host talks, asks back and rewrites follow-ups; every figure comes
+    from ask_data (the pipeline) and is rendered from its own result; the host's words pass the number guard."""
+    try:
+        res = host().turn(tid, question)
+    except Exception as e:          # the host model did not answer: the same plain outage words as the engine uses
+        print(f"host unavailable: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        from ask import SERVICE_UNAVAILABLE_TEXT
+        res = {"reply": "", "answer": {**host_chat_answer(SERVICE_UNAVAILABLE_TEXT), "chat": None, "status": "answer",
+                                       "unavailable": "service"}, "tools": [], "checks": []}
+    answer = res["answer"] or host_chat_answer(res["reply"])
+    asked = [a for t, a in res["tools"] if t == "ask_data"]
+    standalone = asked[-1]["question"] if asked else question
+    answer["question"] = typed
+    answer["standalone"] = standalone
+    answer["host_text"] = res["reply"] if res["answer"] else None       # chat turns carry the words as the explanation
+    answer["checks"] = list(answer.get("checks") or []) + res["checks"]
+    rows = eng.evidence_rows(answer, limit=None) if answer.get("facts") else []
+    views = build_views(answer, rows, eng._table)
+    answer["labels"] = fact_labels(answer)
+    answer["facts"] = {k: {"value": f["value"], "evidence_n": len(f["evidence"])} for k, f in (answer.get("facts") or {}).items()}
+    answer.pop("exec_params", None)
+    if answer.get("unavailable"):
+        answer["error"], answer["checks"] = None, []
+    meta = {"id": tid, "standalone": standalone, "rewritten": standalone != question, "options": [], "reset": reset,
+            "host": True}
+    if res["answer"] and answer.get("status") != "answer":   # the host words it; the pipeline's own text goes to Details
+        answer["detail"] = answer.get("explanation")
+    if answer.get("status") == "clarify":        # the host asked in its own words; the buttons come from the tool
+        meta["options"] = clarify_options(answer)
+    meta["suggestions"] = pick_suggestions(answer, standalone) if answer.get("facts") else []
+    meta["confirm"] = confirm_offered(answer)
     with THREADS._lock:
         thread["n"] = thread.get("n", len(thread["turns"])) + 1
         meta["turn"] = thread["n"]
