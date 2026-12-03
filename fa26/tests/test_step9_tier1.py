@@ -146,3 +146,28 @@ class EngineRules(unittest.TestCase):
                            [{"key": "count", "value": 0, "evidence": []}])
         out = eng.ask("How many WFP activities are there?")
         self.assertNotEqual(out["status"], "answer")
+
+
+class Cache(unittest.TestCase):
+    def test_bounded(self):
+        from ask import BoundedCache
+        c = BoundedCache(3)
+        for i in range(5):
+            c[i] = i
+        self.assertEqual(list(c), [2, 3, 4])
+        c[3] = 9
+        self.assertEqual((list(c), c[3]), ([2, 3, 4], 9))
+
+    @unittest.skipUnless(HAVE, "langgraph not installed")
+    def test_second_ask_reuses_plan_and_rows(self):
+        from ask import Engine
+        calls = []
+
+        def run(q, p=None):
+            calls.append(q)
+            return [{"key": "count", "value": 3, "evidence": ["nodes_activities.csv:row:1"]}]
+        eng = Engine(llm=FakeListChatModel(responses=[plan("count_activities", {"publisher": "wfp"})]), run_cypher=run,
+                     snapshot_dir=SNAP, cache=True)
+        a, b = eng.ask("How many WFP activities are there?"), eng.ask("How many WFP activities are there?")
+        self.assertEqual((a["facts"], a["model_calls"]), (b["facts"], 1))
+        self.assertEqual((b["model_calls"], b["cache"]), (0, {"plan": True, "result": True}))

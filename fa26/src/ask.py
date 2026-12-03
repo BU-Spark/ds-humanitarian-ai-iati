@@ -643,6 +643,21 @@ def connect_neo4j():
 
 
 DATASET_CHECK_TTL_S = 300          # how long a graph check result is trusted (seconds)
+CACHE_MAX = 2000                   # entries per cache (plans, results); the oldest is dropped first
+
+
+class BoundedCache(dict):
+    """A dict that keeps at most `maxlen` entries, dropping the oldest insert (the site runs for weeks)."""
+    def __init__(self, maxlen: int = CACHE_MAX):
+        super().__init__()
+        self.maxlen = maxlen
+        self._lock = threading.Lock()
+
+    def __setitem__(self, key, value):
+        with self._lock:
+            if key not in self and len(self) >= self.maxlen:
+                del self[next(iter(self))]
+            super().__setitem__(key, value)
 
 
 class Engine:
@@ -661,7 +676,7 @@ class Engine:
             if eager_db:
                 self._db["connect"]()
         self.run_cypher = run_cypher
-        self.cache = {"plan": {}, "result": {}} if cache else None
+        self.cache = {"plan": BoundedCache(), "result": BoundedCache()} if cache else None
         self.router = build_router(self.llm, run_cypher, cache=self.cache)
         self.snapshot_dir = Path(snapshot_dir)
         self._rows: dict[str, list[dict]] = {}
