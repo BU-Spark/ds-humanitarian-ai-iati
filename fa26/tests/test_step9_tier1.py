@@ -109,8 +109,16 @@ class EngineRules(unittest.TestCase):
         eng, calls = self.make([plan("count_activities", {"publisher": "wfp"})] * 3,
                                [{"key": "count", "value": 122, "evidence": ["nodes_activities.csv:row:1"]}])
         out = eng.ask("How many WFP activities target Kenya?")
-        self.assertEqual((out["status"], out["reasons"], out["model_calls"], calls), ("abstain", ["coverage_unavailable"], 1, []))
+        self.assertEqual((out["status"], out["reasons"], out["model_calls"], calls), ("abstain", ["coverage_unavailable"], 0, []))
         self.assertTrue(out["explanation"].startswith("Kenya is not one of the hotspot countries"))
+
+    def test_donor_country_is_not_a_location(self):
+        eng, _ = self.make([plan("count_activities", {})], [{"key": "count", "value": 3, "evidence": ["nodes_activities.csv:row:1"]}])
+        self.assertNotIn("coverage_unavailable", eng.ask("How much did the Netherlands give?")["reasons"])
+        eng, calls = self.make([plan("count_activities", {"publisher": "wfp", "country_code": "SO"})] * 3,
+                               [{"key": "count", "value": 3, "evidence": ["nodes_activities.csv:row:1"]}])
+        out = eng.ask("How many WFP activities target Kenya and Somalia?")        # Kenya ignored by the plan
+        self.assertEqual((out["status"], out["reasons"]), ("abstain", ["coverage_unavailable"]))
 
     def test_zero_without_evidence_is_not_an_answer(self):            # W2
         eng, _ = self.make([plan("free_cypher", {}, "MATCH (a:Activity {publisher:'wfp'}) RETURN 'count' AS key, 0 AS value, [] AS evidence")] * 3,

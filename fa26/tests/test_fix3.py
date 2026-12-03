@@ -108,11 +108,11 @@ class EngineFix3Tests(unittest.TestCase):
             eng, calls = self.make([kb, free, free], rows=[])
             out = eng.ask("Which projects run school meals in Niger?", qid="V2Q903")
         self.assertEqual((out["status"], out["reasons"], out["facts"]), ("abstain", ["coverage_unavailable"], {}))
-        self.assertEqual((out["model_calls"], out["retries"], calls, out["error"]), (1, 0, [], None))
+        self.assertEqual((out["model_calls"], out["retries"], calls, out["error"]), (0, 0, [], None))   # gate (QF-17)
         self.assertTrue(out["explanation"].startswith("Niger is not one of the hotspot countries in this dataset."))
         self.assertNotIn("use a code", out["explanation"])
         self.assertNotIn("YE", out["explanation"])
-        self.assertTrue(any("use a code such as YE" in c for c in out["checks"]))   # raw error kept for debugging
+        self.assertTrue(any(c.startswith("coverage: ") for c in out["checks"]))   # raw reason kept for debugging
 
 
 class CoverageTextTests(unittest.TestCase):

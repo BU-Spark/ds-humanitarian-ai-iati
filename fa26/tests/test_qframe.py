@@ -399,11 +399,12 @@ class ReviewV3Tests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_LANGGRAPH, "langgraph not installed")
 class EngineReviewV3Tests(EngineQFrameTests):
-    def test_1_outside_country_reaches_planner_and_abstains(self):
+    def test_1_outside_country_abstains_before_the_planner(self):
+        # QF-17 (2026-12-03): activities placed only in a country outside the dataset abstain in the gate, no model call
         eng, calls = self.make([plan(None, {}, status="abstain", reasons=["coverage_unavailable"])])
         out = eng.ask("How many school garden projects target Senegal?")
-        self.assertEqual((out["status"], out["reasons"], out["model_calls"]), ("abstain", ["coverage_unavailable"], 1))
-        self.assertTrue(any("outside the snapshot coverage" in c for c in out["checks"]))
+        self.assertEqual((out["status"], out["reasons"], out["model_calls"]), ("abstain", ["coverage_unavailable"], 0))
+        self.assertTrue(out["explanation"].startswith("Senegal is not one of the hotspot countries"))
 
     def test_5_planner_reason_kept_on_deferred_question(self):
         for qid in (None, "V2Q991"):

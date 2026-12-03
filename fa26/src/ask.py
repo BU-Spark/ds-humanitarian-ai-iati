@@ -220,6 +220,17 @@ def frame_gate(st):
     out = {"frame": fr}
     if note:
         out["checks"] = list(st.get("checks") or []) + [note]
+    text = st.get("frame_text") or st["question"]
+    outside = [s for s in fr["_spans"] if s["kind"] == "country_outside" and qframe.located(s["text"], text)]
+    if not cl and outside and not any(s["kind"] in ("country", "country_ambiguous") for s in fr["_spans"]):
+        # activities placed only in countries outside the dataset: a coverage abstain before any planner call, ahead
+        # of any other ambiguity (QF-17)
+        name = outside[0]["text"].strip().title()
+        cov = coverage_abstain({"checks": out.get("checks") or st.get("checks") or []},
+                               f"country {name!r} is not one of the {len(spans.HOTSPOTS)} hotspot countries")
+        cov.pop("rows")
+        fr["decisions"].append(f"Q3: activities placed in {name!r} only, outside the dataset -> coverage abstain")
+        return {**out, **cov, "tool": None, "args": {}}
     if cl:
         out.update(status="clarify", reasons=cl["reasons"], explanation=cl["explanation"], options=cl["options"],
                    tool=None, args={}, error=None, rows=[])
@@ -499,7 +510,7 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         g.add_node(n, f)
     g.add_node("frame", _timed("frame_ms", frame_gate))
     g.set_entry_point("frame")
-    g.add_conditional_edges("frame", lambda st: "format" if st.get("status") == "clarify" or st.get("chat") else "plan",
+    g.add_conditional_edges("frame", lambda st: "format" if st.get("status") in ("clarify", "abstain") or st.get("chat") else "plan",
                             {"format": "format", "plan": "plan"})
     g.add_conditional_edges("plan", after_plan, {"format": "format", "retry": "retry", "free": "free", "template": "template"})
     g.add_conditional_edges("template", after_exec, {"retry": "retry", "format": "format"})
