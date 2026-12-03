@@ -525,7 +525,9 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
         return {"rows": rows, "cache": st_cache, "error": None}
 
     def format_(st):
-        if cache is not None and not st.get("error") and st.get("plan_out"):
+        # only a plan that ended as an answer is reused: a wrong abstain or clarify must not repeat for every visitor
+        # (live 2026-12-03: "What sector do you have?" abstained once and was then served from the cache)
+        if cache is not None and not st.get("error") and st.get("plan_out") and st.get("status") == "answer":
             cache["plan"][plan_key(st)] = copy.deepcopy(st["plan_out"])
         if st["status"] == "answer" and st.get("error") and st.get("coverage_error"):  # sticky fallback (short-circuit missed)
             out = coverage_abstain(st, st["coverage_error"]); out.pop("rows")

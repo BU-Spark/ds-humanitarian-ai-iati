@@ -45,6 +45,16 @@ class Scope(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter.run_any(None, "dataset_scope", {"what": "weather"})
 
+    def test_sectors_and_organisation_types(self):
+        sec = adapter.run_any(None, "dataset_scope", {"what": "sectors"})["rows"]
+        with (SNAP / "nodes_sectors.csv").open(encoding="utf-8") as fh:
+            self.assertEqual(len(sec), sum(1 for _ in csv.DictReader(fh)))
+        org = adapter.run_any(None, "dataset_scope", {"what": "organisations"})["rows"]
+        with (SNAP / "nodes_organisations.csv").open(encoding="utf-8") as fh:
+            self.assertEqual(sum(r["value"] for r in org), sum(1 for _ in csv.DictReader(fh)))
+        self.assertTrue(all(len(r["evidence"]) == r["value"] for r in org))
+        self.assertNotIn("Private Sector", {r["key"] for r in org})          # none in this dataset: the answer says so
+
     def test_in_catalogue(self):
         self.assertIn("dataset_scope(", adapter.catalog_all())
 
@@ -81,6 +91,15 @@ class Engine(unittest.TestCase):
         out = eng.ask("What countries do you have?")
         self.assertEqual((out["status"], len(out["facts"]), calls), ("answer", 13, []))
         self.assertTrue(all(f["evidence"] for f in out["facts"].values()))
+
+    def test_only_answered_plans_are_cached(self):
+        from ask import Engine as E
+        eng = E(llm=FakeListChatModel(responses=[plan(None, {}, intent="data", status="abstain", reasons=["NEEDS_DATA_MISSING"]),
+                                                 plan("dataset_scope", {"what": "sectors"}, intent="scope")]),
+                run_cypher=lambda q, p=None: [], snapshot_dir=SNAP, cache=True)
+        a = eng.ask("What sector do you have?")
+        b = eng.ask("What sector do you have?")
+        self.assertEqual((a["status"], b["status"], b["model_calls"]), ("abstain", "answer", 1))
 
     def test_free_cypher_without_evidence_is_never_an_answer(self):
         q = "MATCH (c:Country) RETURN c.code AS key, c.name AS value, [] AS evidence"

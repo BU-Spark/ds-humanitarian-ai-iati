@@ -156,9 +156,10 @@ def retrieval_catalog() -> str:
 
 
 SCOPE_TOOL = "dataset_scope"
-SCOPE_WHAT = ("countries", "publishers", "years", "activities", "transactions")
+SCOPE_WHAT = ("countries", "publishers", "sectors", "organisations", "years", "activities", "transactions")
 SCOPE_LINE = (f"- {SCOPE_TOOL}(what: enum={'|'.join(SCOPE_WHAT)}): what this dataset covers, read from the pinned dataset "
-              "itself: its countries (code -> name), its publishers (name -> activities), the years its activities span "
+              "itself: its countries (code -> name), its publishers (name -> activities), its sectors (sector key -> name), "
+              "its organisations by IATI organisation type (type -> organisations), the years its activities span "
               "(earliest start, latest end), or its total activities or transactions (key count). Every row cites its source.")
 
 
@@ -185,6 +186,17 @@ def run_scope(args: dict, snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
         for slug, p in dataset.scope(snapshot_dir)["publishers"].items():
             ev = [f"nodes_activities.csv:row:{i}" for i, a in acts if a["publisher"] == slug]
             rows.append({"key": p["short"], "value": len(ev), "evidence": ev})
+    elif what == "sectors":
+        rows = [{"key": s["sector_key"], "value": s["name"] or s["sector_key"], "evidence": [f"nodes_sectors.csv:row:{i}"]}
+                for i, s in enumerate(rows_of("nodes_sectors.csv"), start=1)]
+    elif what == "organisations":               # IATI OrganisationType codelist names; an empty type is "type not given"
+        sys.path.insert(0, str(RETRIEVAL_DIR))
+        from entities import ORG_TYPES
+        by = {}
+        for i, o in enumerate(rows_of("nodes_organisations.csv"), start=1):
+            by.setdefault(ORG_TYPES.get(o.get("type") or "", "type not given") if o.get("type") else "type not given", []).append(
+                f"nodes_organisations.csv:row:{i}")
+        rows = [{"key": k, "value": len(v), "evidence": v} for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))]
     elif what == "years":
         acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
         starts = [(a.get("start_actual") or a.get("start_planned"), i) for i, a in acts if a.get("start_actual") or a.get("start_planned")]
