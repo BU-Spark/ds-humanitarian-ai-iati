@@ -14,7 +14,7 @@ retrieval/
   tools.py            the five query tools
   validate_graph.py   post-load checks: constraints, orphans, required properties, source ids
   schema_export.py    the loaded graph's schema as XML, for the model's prompt
-  schema.xml          its output for the benchmark snapshot graph (regenerate after a reload)
+  schema.xml          its output for the pinned dataset (version 3; regenerate after a reload)
   schema_alignment.md differences from George's schema v0.1 and what to decide
   funding_definition.md which transaction type counts as "funding", why, and its caveats
   findings_negatives.md what negative transactions do in this data, and what is still unknown
@@ -235,10 +235,13 @@ from schema_export import graph_schema_xml
 system_prompt = "Graph schema:\n" + graph_schema_xml()
 ```
 
-The committed `schema.xml` (about 9 KB) was generated from the benchmark
-snapshot graph. The schema text in notebooks 05 and 06 was written by hand for
-the earlier graph and still names `PROVIDED_BY`, `value_num` and string
-dates, none of which exist in this graph.
+The committed `schema.xml` (about 9 KB) was generated on 2026-12-02 from a
+graph loaded with dataset version 3 (`fa26/benchmark/snapshot`, 449
+activities). Regenerate it whenever the pinned dataset changes: version 3
+added the `confidence`, `match_terms` and `review_status` properties on
+activities and three more `match_basis` values. The engine's planner prompt
+(`SCHEMA_SHORT` in `fa26/src/ask.py`) is a separate, hand-written summary of
+the same graph.
 
 ## Known limitations
 
