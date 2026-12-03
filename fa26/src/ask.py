@@ -642,6 +642,9 @@ def connect_neo4j():
     return driver, run_cypher
 
 
+DATASET_CHECK_TTL_S = 300          # how long a graph check result is trusted (seconds)
+
+
 class Engine:
     """One model, one graph, one router. ask() returns the answer contract plus provenance."""
 
@@ -665,13 +668,18 @@ class Engine:
         self._n = 0
         self._n_lock = threading.Lock()
         self._dataset_check = None
+        self._dataset_checked_at = 0.0
 
     def dataset_check(self, refresh: bool = False) -> dict:
-        """Whether the graph holds the pinned dataset (src/dataset.py check_graph): checked on first call and kept
-        until refresh=True, except that an unreachable database (ok None) is checked again next time."""
-        if refresh or self._dataset_check is None or self._dataset_check.get("ok") is None:
+        """Whether the graph holds the pinned dataset (src/dataset.py check_graph). Kept for DATASET_CHECK_TTL_S
+        (a reload of the graph is noticed without a restart), 30 s when it could not be checked (ok None)."""
+        import time
+        age = time.monotonic() - self._dataset_checked_at
+        ttl = 30 if self._dataset_check is not None and self._dataset_check.get("ok") is None else DATASET_CHECK_TTL_S
+        if refresh or self._dataset_check is None or age > ttl:
             import dataset
             self._dataset_check = dataset.check_graph(self.run_cypher, self.snapshot_dir)
+            self._dataset_checked_at = time.monotonic()
         return self._dataset_check
 
     def ask(self, question: str, qid: str | None = None, route: str = "auto", contract: str = "", value_type: str = "auto",

@@ -237,7 +237,11 @@ def main():
               f"{time.time() - t0:.0f}s; counts {'OK' if ok else 'HAVE UNEXPLAINED MISMATCHES'}")
 
         # ---- semantic spot check: Cypher vs CSV for one country
-        country = "SO"
+        per_c = {}                                           # the country with the most activities in this dataset
+        for r in read_rows(graph_dir, schema, "nodes_activities.csv"):
+            for c in (r["hotspot_countries"] or []):
+                per_c[c] = per_c.get(c, 0) + 1
+        country = max(per_c, key=per_c.get) if per_c else "SO"
         db_top = [(r["org_ref"], r["total"], r["n"]) for r in s.run(schema.SPOT_CHECK_CYPHER, country=country)]
         acts = {r["iati_identifier"] for r in read_rows(graph_dir, schema, "nodes_activities.csv")
                 if country in (r["hotspot_countries"] or [])}

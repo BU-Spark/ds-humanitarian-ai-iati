@@ -213,18 +213,18 @@ def validate_retrieval_args(name: str, args: dict) -> tuple[dict, str]:
 
 
 # -------------------------------------------------------------------------------- evidence lookup --
-_ACTIVITY_INDEX: dict[str, str] | None = None
+_ACTIVITY_INDEX: dict[str, dict[str, str]] = {}      # per resolved dataset directory (review: one global served any dir)
 
 
 def activity_index(snapshot_dir: Path = SNAPSHOT_DIR) -> dict[str, str]:
     """iati_identifier -> 'nodes_activities.csv:row:<n>' from the pinned snapshot (rows counted from 1)."""
-    global _ACTIVITY_INDEX
-    if _ACTIVITY_INDEX is None:
+    key = str(Path(snapshot_dir).resolve())
+    if key not in _ACTIVITY_INDEX:
         csv.field_size_limit(10_000_000)
-        with (snapshot_dir / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
-            _ACTIVITY_INDEX = {r["iati_identifier"]: f"nodes_activities.csv:row:{i}"
-                               for i, r in enumerate(csv.DictReader(fh), start=1)}
-    return _ACTIVITY_INDEX
+        with (Path(snapshot_dir) / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
+            _ACTIVITY_INDEX[key] = {r["iati_identifier"]: f"nodes_activities.csv:row:{i}"
+                                    for i, r in enumerate(csv.DictReader(fh), start=1)}
+    return _ACTIVITY_INDEX[key]
 
 
 # ------------------------------------------------------------------------------------ row mapping --
@@ -366,8 +366,8 @@ def kb_path() -> Path:
     if not raw:
         raise ToolError("kb_search needs IATI_KB_PATH (a KB built with "
                         "`python -m kb.build --graph-dir benchmark/snapshot --out FILE`)")
-    path = Path(raw)
-    if str(path) in _KB_CHECKED:
+    path = Path(raw).resolve()
+    if f"{path}|{SNAPSHOT_DIR.resolve()}" in _KB_CHECKED:     # keyed on the resolved KB and dataset (review)
         return path
     if not path.is_file():
         raise ToolError(f"kb_search: IATI_KB_PATH={raw} does not exist")
@@ -399,7 +399,7 @@ def kb_path() -> Path:
             raise ToolError(f"kb_search: KB source {src!r} is not the dataset dir {SNAPSHOT_DIR}; refusing")
     if str(meta.get("activities")) != str(n_rows):
         raise ToolError(f"kb_search: KB has {meta.get('activities')} activities, dataset has {n_rows}; refusing")
-    _KB_CHECKED.add(str(path))
+    _KB_CHECKED.add(f"{path}|{SNAPSHOT_DIR.resolve()}")
     return path
 
 

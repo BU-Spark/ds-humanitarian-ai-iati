@@ -3,7 +3,7 @@ import argparse,importlib.util,json
 from pathlib import Path
 from statistics import mean
 from engine import ROOT,BENCHMARK_ID,QUESTIONS,calculate
-from common import load_json,save_json,verify_snapshot
+from common import load_json,save_json,verify_snapshot,SNAPSHOT
 
 # Load a private instance so adapting the catalog never changes v1 globals.
 spec=importlib.util.spec_from_file_location('_v2_legacy_score',ROOT.parent/'score.py')
@@ -32,7 +32,7 @@ def evaluate(submission,reference,split='all'):
     import csv
     for name in manifest['files']:
         known_evidence.add('manifest:'+name)
-        with (ROOT.parent/'snapshot'/name).open() as f:
+        with (SNAPSHOT/name).open() as f:
             count=sum(1 for _ in csv.DictReader(f))
         known_evidence.update(f'{name}:row:{i}' for i in range(1,count+1))
     for a in submission['answers']:

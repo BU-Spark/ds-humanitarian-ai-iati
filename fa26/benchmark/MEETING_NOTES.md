@@ -13,7 +13,7 @@
 - Which country needs aid most? The dataset cannot answer that without a valid needs measure.
 - What is total funding? The system should ask for the financial measure, currency basis, and period first.
 
-**Verification results:** The separate Python and SQL implementations agree across all 20 cases, including expected behavior for the four limitation questions. The SQL baseline scores 100%; deliberately wrong answers score 0%. Correct values with no evidence score 76% overall (100% correctness, 0% evidence, 100% limitation handling). These are synthetic checks of the benchmark, not model performance results. See [comparison](results/comparison.md).
+**Verification results:** The separate Python and SQL implementations agree across all 20 cases, including expected behavior for the four limitation questions. The SQL baseline scores 100%; deliberately wrong answers score 0%. Correct values with no evidence score 76% overall (100% correctness, 0% evidence, 100% limitation handling). These are synthetic checks of the benchmark, not model performance results. See [comparison](archive/v2-2026-10/results/comparison.md) (v2 dataset).
 
 **What teammates can do next:** Run their models/agents against the same questions and snapshot, fill the submission template, and use the script to compare results. Preserve source IDs when importing into Neo4j so evidence can be checked. If the hunger filter changes the dataset, create a new benchmark version and rerun every compared model on the same new snapshot.
 

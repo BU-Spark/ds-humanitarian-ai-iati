@@ -55,7 +55,67 @@ from schema_prototype import TRANSACTION_TYPES   # noqa: E402  (code -> name)
 
 MAX_LIMIT = 500
 MAX_IDS_PER_ROW = 20
-PUBLISHER_LABELS = {"oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America", "wfp": "World Food Programme"}
+
+
+def _publisher_labels() -> dict:
+    """slug -> label for the publishers in the pinned dataset (src/dataset.py), else every configured publisher."""
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    if src not in sys.path:
+        sys.path.append(src)
+    from config import PUBLISHERS
+    try:
+        import dataset
+        slugs = list(dataset.scope()["publishers"])
+    except Exception:                                        # unpinned directory: the configured list
+        slugs = list(PUBLISHERS)
+    return {s: PUBLISHERS.get(s, {}).get("label", s) for s in slugs}
+
+
+PUBLISHER_LABELS = _publisher_labels()
+_FACTS: dict = {}
+
+
+def dataset_facts() -> dict:
+    """Facts the coverage notes state, computed from the pinned dataset's CSVs once per process (review: they were
+    written down for the summer export and would go stale on a re-pin)."""
+    if _FACTS:
+        return _FACTS
+    import csv
+    import dataset
+    d = dataset.DATASET_DIR
+    csv.field_size_limit(10_000_000)
+
+    def rows(name):
+        with (d / name).open(encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+    acts = rows("nodes_activities.csv")
+    pub = {a["iati_identifier"]: a["publisher"] for a in acts}
+    txs = rows("nodes_transactions.csv")
+    vals = [float(t["value"]) for t in txs if t["value"]]
+    funded = {r["iati_identifier"] for r in rows("rel_participates.csv") if r["role"] == "1"}
+    reporter = {r["iati_identifier"]: r["org_ref"] for r in rows("rel_reports.csv")}
+    partnered = {r["iati_identifier"] for r in rows("rel_participates.csv")               # another organisation
+                 if r["role"] in ("2", "3", "4") and r["org_ref"] != reporter.get(r["iati_identifier"])}
+    sectored = {r["iati_identifier"] for r in rows("rel_classified_as.csv")              # DAC 998 / 99810: unallocated
+                if r["sector_key"] not in ("2:998", "1:99810")}
+    per = {}
+    for a in acts:
+        p = per.setdefault(a["publisher"], {"n": 0, "ids": set(), "years": []})
+        p["n"] += 1
+        p["ids"].add(a["iati_identifier"])
+        p["years"] += [x[:4] for x in (a["start_actual"] or a["start_planned"], a["end_actual"] or a["end_planned"]) if x]
+    tx_years = {}
+    for t in txs:
+        if t["date"] and t["iati_identifier"] in pub:
+            tx_years.setdefault(pub[t["iati_identifier"]], []).append(t["date"][:4])
+    _FACTS.update(
+        negative_share=(sum(v < 0 for v in vals) / len(vals)) if vals else 0.0,
+        publishers={s: {"activities": p["n"], "first_year": min(p["years"], default=None),
+                        "last_year": max(p["years"], default=None),
+                        "first_tx_year": min(tx_years.get(s, []), default=None),
+                        "with_funders": len(p["ids"] & funded), "with_partners": len(p["ids"] & partnered),
+                        "with_sectors": len(p["ids"] & sectored)} for s, p in per.items()})
+    return _FACTS
 TRANSACTION_TYPE_NAMES = sorted(set(TRANSACTION_TYPES.values()))
 MATCH_TYPES = ("sector", "sdg", "keyword", "keyword_over_sector", "keyword_weak")
 
@@ -196,19 +256,29 @@ def _coverage(publishers=None, year_from=None, money=False, types=(), sectors=Fa
     """Conditional coverage notes from the Phase 1 findings."""
     pubs = set(publishers or PUBLISHER_LABELS)
     parts = []
+    f = dataset_facts()
+    fp = f["publishers"]
     if money:
         parts.append("Amounts are summed per currency with no conversion. `amount` counts positive "
-                     "transactions only; negative transactions (about 23% of rows) are reported separately "
-                     "as `adjustments`, and `net` = amount + adjustments.")
+                     f"transactions only; negative transactions (about {round(100 * f['negative_share'])}% of rows) are "
+                     "reported separately as `adjustments`, and `net` = amount + adjustments.")
     if money and len(pubs) > 1 and FUNDING_TRANSACTION_TYPE in types:
         parts.append("One publisher can be the provider of another publisher's Incoming Funds (WFP funds Oxfam GB "
                      "activities), so the same money can be reported by both, and a figure that spans publishers "
                      "can count it twice. tools.cross_publisher_funding() measures that overlap.")
-    if "oxfamus" in pubs:
-        parts.append("Oxfam America publishes 11 activities (2017-2018) with no funders, partners or "
-                     "sector codes, so it contributes little or nothing here.")
-    if "wfp" in pubs and money and (year_from is None or year_from < 2021):
-        parts.append("WFP activities start in 2018 but WFP transactions only begin in 2021.")
+    us = fp.get("oxfamus")
+    if "oxfamus" in pubs and us:
+        missing = [w for w, k in (("funders", "with_funders"), ("partners", "with_partners"), ("sector codes", "with_sectors"))
+                   if not us[k]]
+        span = us["first_year"] if us["first_year"] == us["last_year"] else f"{us['first_year']}-{us['last_year']}"
+        if missing:
+            parts.append(f"Oxfam America publishes {us['activities']} activities ({span}) with no "
+                         f"{', '.join(missing[:-1]) + ' or ' + missing[-1] if len(missing) > 1 else missing[0]}, "
+                         "so it contributes little or nothing here.")
+    w = fp.get("wfp")
+    if ("wfp" in pubs and money and w and w["first_tx_year"] and w["first_year"] and w["first_tx_year"] > w["first_year"]
+            and (year_from is None or year_from < int(w["first_tx_year"]))):
+        parts.append(f"WFP activities start in {w['first_year']} but WFP transactions only begin in {w['first_tx_year']}.")
     if "wfp" in pubs and money and any(t in ("Outgoing Commitment", "Expenditure") for t in types):
         parts.append("WFP mirrors every commitment as an identical expenditure; do not add those two types.")
     if "oxfamgb" in pubs and "Disbursement" in types:
