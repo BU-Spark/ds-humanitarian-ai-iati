@@ -109,7 +109,8 @@ class MappingTests(unittest.TestCase):
                 "shared_partners": lambda **kw: ok([{"organisation_id": "XM-DAC-41122", "n_activities": 49,
                                                      "activity_ids": ["GB-CHC-202918-A1"], "evidence": org_ev}])}
         r = run_retrieval("rt_activities", {"country": "Yemen"}, impl=impl, index=INDEX)
-        self.assertEqual(r["rows"][0]["evidence"], act_ev)
+        # the activity's own row comes from the pinned index (row 1), never from a graph row id that differs (D2)
+        self.assertEqual(r["rows"][0]["evidence"], ["nodes_activities.csv:row:1", "rel_targets_country.csv:row:9"])
         self.assertNotIn("evidence", r["raw"]["rows"][0])
         r = run_retrieval("rt_shared_partners", {"publishers": ["Oxfam GB", "WFP"]}, impl=impl, index=INDEX)
         self.assertEqual(r["rows"][0]["evidence"], org_ev)

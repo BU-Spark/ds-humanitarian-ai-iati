@@ -18,6 +18,7 @@ The dataset directory is IATI_DATASET_DIR, else fa26/benchmark/snapshot. The pip
 from __future__ import annotations
 
 import argparse
+import os
 import datetime as dt
 import json
 import shutil
@@ -32,32 +33,53 @@ import dataset  # noqa: E402
 
 
 def pin(src: Path, version: int, label: str, force: bool) -> dict:
+    """Stage the new dataset next to the pinned one, write its manifest there, then swap the directories, so the pinned
+    directory is never half-written (review D6). --force only re-pins identical content (same snapshot id): a changed
+    dataset is always a new version."""
     out = dataset.DATASET_DIR
-    if dataset.manifest_path(out).exists():
-        cur = dataset.read_manifest(out)
-        if not force and int(cur.get("version", 0)) >= version:
-            sys.exit(f"{out} is pinned as version {cur.get('version')} ({cur['snapshot_id'][:12]}); pass a higher "
-                     f"--version to replace it, or --force to re-pin the same version")
-    csvs = sorted(p for p in Path(src).glob("*.csv"))
+    src = Path(src).resolve()
+    if src == out.resolve():
+        sys.exit("--from is the pinned directory itself")
+    cur = dataset.read_manifest(out) if dataset.manifest_path(out).exists() else None
+    csvs = sorted(p for p in src.glob("*.csv"))
     if not csvs:
         sys.exit(f"no CSV files in {src}")
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.csv"):                       # a stale table from an older pin would break the inventory
-        if old.name not in {p.name for p in csvs}:
-            old.unlink()
+    stage = out.parent / f".{out.name}.staging"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
     for p in csvs:
-        shutil.copyfile(p, out / p.name)
+        shutil.copyfile(p, stage / p.name)
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=FA26, text=True, stderr=subprocess.DEVNULL).strip()
     except Exception:
         commit = None
-    m = dataset.write_manifest(out, version=version, label=label, source_commit=commit,
-                               pinned_on=dt.date.today().isoformat(), source_directory=str(Path(src)))
+    try:
+        rel = str(src.relative_to(FA26.parent))       # never a home path in exported bundles
+    except ValueError:
+        rel = src.name
+    m = dataset.write_manifest(stage, version=version, label=label, source_commit=commit,
+                               pinned_on=dt.date.today().isoformat(), source_directory=rel)
+    cand = src / "candidate.json"                   # written by the scheduled refresh: which snapshot run built it
+    if cand.exists():
+        m["candidate"] = json.loads(cand.read_text(encoding="utf-8"))
+        dataset.manifest_path(stage).write_text(json.dumps(m, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if cur:
+        same = cur.get("snapshot_id") == m["snapshot_id"]
+        if int(cur.get("version", 0)) >= version and not (force and same):
+            shutil.rmtree(stage, ignore_errors=True)
+            sys.exit(f"{out} is pinned as version {cur.get('version')} ({cur['snapshot_id'][:12]}); a changed dataset needs a "
+                     f"higher --version (--force only re-pins identical content)")
+    old = out.parent / f".{out.name}.previous"
+    shutil.rmtree(old, ignore_errors=True)
+    if out.exists():
+        os.replace(out, old)
+    os.replace(stage, out)
+    shutil.rmtree(old, ignore_errors=True)
+    dataset._cache.pop(str(out.resolve()), None)
     d = m["dataset"]
     pubs = ", ".join(f"{p['short']} {p['activities']}" for p in d["publishers"].values())
-    print(f"pinned {len(m['files'])} files from {src} -> {out}\n  version {version}, snapshot {m['snapshot_id'][:16]}, "
-          f"{d['activities']} activities, {d['transactions']} transactions, "
-          f"{pubs}, "
+    print(f"pinned {len(m['files'])} files from {rel} -> {out}\n  version {version}, snapshot {m['snapshot_id'][:16]}, "
+          f"{d['activities']} activities, {d['transactions']} transactions, {pubs}, "
           f"{len(d['countries'])} countries, {d['activity_start_min']} .. {d['activity_end_max']}")
     return m
 
@@ -75,11 +97,15 @@ def build(suggestions: bool) -> None:
     check()
 
 
-def check() -> None:
-    """Exit status 1 when the KB or the suggestions were built from another dataset (a deploy gate)."""
+def check(strict: bool = False) -> None:
+    """Exit status 1 when the KB or the suggestions were built from another dataset (a deploy gate). --strict also
+    fails when either is missing, and when the manifest's scope block (labels and counts shown on the page) differs
+    from what the CSVs say (review D11)."""
     stale = []
     m = dataset.verify()
     d = m.get("dataset") or dataset.describe()
+    if "dataset" in m and m["dataset"] != dataset.describe():
+        stale.append("manifest scope block (edited by hand?)")
     print(f"dataset {dataset.DATASET_DIR}: version {m.get('version')} '{m.get('label')}', snapshot {m['snapshot_id'][:16]}, "
           f"pinned {m.get('pinned_on')}, {d['activities']} activities, {len(d['countries'])} countries, "
           f"publishers {', '.join(d['publishers'])}")
@@ -92,6 +118,7 @@ def check() -> None:
               f"{meta.get('activities')} activities, built {meta.get('built_on')}")
     else:
         print(f"KB {KB_PATH}: not built")
+        stale += ["KB missing"] if strict else []
     sug = FA26 / "web" / "suggestions.json"
     if sug.is_file():
         s = json.loads(sug.read_text())
@@ -100,6 +127,7 @@ def check() -> None:
         print(f"suggestions: {'match' if ok else 'STALE (' + str(s.get('snapshot')) + ')'}, {s.get('count')} questions, built {s.get('built')}")
     else:
         print("suggestions: not built")
+        stale += ["suggestions missing"] if strict else []
     if stale:
         sys.exit(f"stale: {', '.join(stale)} (run `build_dataset.py build`)")
 
@@ -114,11 +142,12 @@ if __name__ == "__main__":
     p.add_argument("--force", action="store_true")
     b = sub.add_parser("build")
     b.add_argument("--no-suggestions", action="store_true")
-    sub.add_parser("check")
+    c = sub.add_parser("check")
+    c.add_argument("--strict", action="store_true", help="also fail when the KB or the suggestions are missing")
     a = ap.parse_args()
     if a.cmd == "pin":
         pin(a.src, a.version, a.label, a.force)
     elif a.cmd == "build":
         build(not a.no_suggestions)
     else:
-        check()
+        check(a.strict)

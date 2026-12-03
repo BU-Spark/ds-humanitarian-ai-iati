@@ -22,3 +22,6 @@ venv/
 
 # Generated knowledge base
 fa26/data/kb/
+
+# copies of graph CSVs for the summer Space app: generated, never committed
+fa26/spaces/data/

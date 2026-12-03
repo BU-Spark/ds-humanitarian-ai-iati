@@ -171,8 +171,12 @@ def check_graph(run_cypher, dataset_dir: Path = DATASET_DIR) -> dict:
                 "graph_activities": None}
     want_id, want_n = m["snapshot_id"], m["files"].get("nodes_activities.csv", {}).get("rows")
     try:
-        meta = run_cypher("MATCH (m:LoadMeta {name: 'retrieval-loader'}) RETURN m.snapshot_id AS sid, m.source AS src")
+        meta = run_cypher("MATCH (m:LoadMeta {name: 'retrieval-loader'}) RETURN m.snapshot_id AS sid, m.source AS src, "
+                          "m.status AS status")
         got_id = (meta[0].get("sid") if meta else None)
+        if meta and meta[0].get("status") in ("loading", "counts_mismatch"):
+            return {"ok": False, "detail": f"the graph load is {meta[0]['status']}", "graph_snapshot_id": None,
+                    "graph_activities": None}
         n = run_cypher("MATCH (a:Activity) RETURN count(a) AS n")
         got_n = n[0]["n"] if n else None
     except Exception as e:                                   # the database is down: not a dataset mismatch

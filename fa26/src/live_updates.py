@@ -342,6 +342,11 @@ class LiveUpdater:
                 else:
                     dst.unlink(missing_ok=True)
             raise
+        # a table the new build did not produce must not survive from an older build (review): moved aside, not kept
+        built = {dst.name for _, dst in moves}
+        for old_csv in sorted(self.graph_dir.glob("*.csv")):
+            if old_csv.name not in built:
+                os.replace(old_csv, backup / f"stale-{old_csv.name}")
 
         # data/raw is a working mirror of the built snapshot (gitignored).
         promoted = []
@@ -408,6 +413,15 @@ class LiveUpdater:
     def _record_build(self, files: dict, runs: dict) -> None:
         self.state["built_files"] = dict(sorted(files.items()))
         self.state["built_runs"] = {**self.state.get("built_runs", {}), **runs}
+        # provenance of the candidate in data/graph: which snapshot runs and raw files built it. scripts/build_dataset.py
+        # pin copies it into the dataset manifest, so a pinned version names the data it came from (review)
+        try:
+            prov = {"built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                    "built_runs": self.state["built_runs"], "n_raw_files": len(files),
+                    "raw_files_sha256": hashlib.sha256(json.dumps(self.state["built_files"], sort_keys=True).encode()).hexdigest()}
+            (self.graph_dir / "candidate.json").write_text(json.dumps(prov, indent=2) + "\n", encoding="utf-8")
+        except OSError as e:
+            log.warning("could not write candidate.json: %s", e)
 
     # ---- dry run --------------------------------------------------------
     def _dry_run(self, index: dict, summary: dict) -> None:

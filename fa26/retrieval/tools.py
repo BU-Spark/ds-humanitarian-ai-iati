@@ -293,7 +293,7 @@ WITH a, tr WHERE $country IS NULL OR tr IS NOT NULL
 RETURN a.iati_identifier AS iati_identifier, a.publisher AS publisher, a.title AS title,
        a.status_name AS status, toString(a.start_date) AS start_date, toString(a.end_date) AS end_date,
        a.hotspot_countries AS countries, a.match_basis AS match_basis, a.confidence AS confidence,
-       a.humanitarian AS humanitarian, [a.source_id] + coalesce(tr.source_ids, []) AS evidence
+       a.humanitarian AS humanitarian, [x IN [a.source_id] + coalesce(tr.source_ids, []) WHERE x IS NOT NULL] AS evidence
 ORDER BY a.start_date DESC, a.iati_identifier
 LIMIT $limit
 """

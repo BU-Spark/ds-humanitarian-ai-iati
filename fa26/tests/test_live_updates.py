@@ -423,3 +423,13 @@ def test_end_to_end_real_pipeline_on_fixture(tmp_path):
     assert (tmp_path / "graph" / "nodes_activities.csv").stat().st_size > 0
     # the real repo outputs were not touched by the staged build
     assert not list((tmp_path / "graph").glob("*.bak"))
+
+
+def test_promotion_writes_provenance_and_drops_stale_tables(tmp_path, stages):
+    (tmp_path / "graph").mkdir(parents=True)
+    (tmp_path / "graph" / "nodes_retired.csv").write_text("id\nold\n")
+    res = make(tmp_path, FakeServer()).run()
+    assert res["status"] == "ok" and res["rebuilt"] is True
+    assert not (tmp_path / "graph" / "nodes_retired.csv").exists()
+    prov = json.loads((tmp_path / "graph" / "candidate.json").read_text())
+    assert prov["n_raw_files"] == len(SELECTED) and prov["built_runs"] and len(prov["raw_files_sha256"]) == 64

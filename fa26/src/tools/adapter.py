@@ -239,8 +239,11 @@ def rows_to_facts(name: str, result: dict, measure: str, index: dict[str, str] |
     out = []
     if name == "rt_activities":
         for r in rows:
-            ev = r.get("evidence") or ([index[r["iati_identifier"]]] if r["iati_identifier"] in index else [])
-            out.append({"key": r["iati_identifier"], "value": r.get("publisher"), "evidence": list(ev)})
+            ev = [e for e in (r.get("evidence") or []) if e]
+            own = index.get(r["iati_identifier"])
+            if own:   # the activity's row in the pinned CSV is the truth: a graph row id that differs is dropped (D2)
+                ev = [own] + [e for e in ev if not e.startswith("nodes_activities.csv:")]
+            out.append({"key": r["iati_identifier"], "value": r.get("publisher"), "evidence": sorted(set(ev))})
     elif name == "rt_shared_partners":
         for r in rows:
             ev = r.get("evidence") or [index[a] for a in (r.get("activity_ids") or []) if a in index]

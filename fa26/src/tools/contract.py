@@ -25,13 +25,18 @@ SCALAR_KEYS = ("count", "total", "date")
 _FILES: set[str] | None = None
 
 
+_ROWS: dict[str, int] = {}
+
+
 def manifest_files(manifest: Path | None = None) -> set[str]:
     global _FILES
     if _FILES is None:
         if manifest is None:
             from dataset import manifest_path
             manifest = manifest_path()
-        _FILES = set(json.loads(manifest.read_text())["files"])
+        files = json.loads(manifest.read_text())["files"]
+        _FILES = set(files)
+        _ROWS.update({k: int(v.get("rows", 0)) for k, v in files.items() if isinstance(v, dict) and "rows" in v})
     return _FILES
 
 
@@ -40,8 +45,8 @@ def valid_evidence_id(e) -> bool:
     if not isinstance(e, str):
         return False
     m = _ROW.match(e)
-    if m:
-        return m.group(1) in manifest_files() and int(m.group(2)) >= 1
+    if m:   # a row number past the end of its table cites nothing (review D2)
+        return m.group(1) in manifest_files() and 1 <= int(m.group(2)) <= _ROWS.get(m.group(1), 10 ** 9)
     return e.startswith("manifest:") and e[len("manifest:"):] in manifest_files()
 
 

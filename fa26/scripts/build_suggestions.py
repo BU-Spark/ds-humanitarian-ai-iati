@@ -25,6 +25,14 @@ from ask import lazy_neo4j                           # noqa: E402
 PUBS = qframe.PUBLISHER_NAMES                        # slug -> name
 
 
+def require_graph(run) -> None:
+    """Suggestions are pre-run against the graph: it must hold the pinned dataset, or the stamp would lie (D3)."""
+    import dataset
+    chk = dataset.check_graph(run)
+    if chk.get("ok") is not True:
+        sys.exit(f"the graph does not verifiably hold the pinned dataset ({chk.get('detail')}); load it first")
+
+
 def fingerprint() -> str:
     """The dataset the suggestions were checked against (web/suggest.py offers none when it differs)."""
     import dataset
@@ -61,6 +69,7 @@ def gate_ok(s):
 
 def main():
     _state, run_cypher = lazy_neo4j()
+    require_graph(run_cypher)
     out, dropped = [], []
     for s in candidates():
         ok, why = gate_ok(s)

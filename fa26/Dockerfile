@@ -14,6 +14,8 @@ COPY scripts/build_dataset.py scripts/build_dataset.py
 ENV IATI_KB_PATH=/app/fa26/data/kb/kb_snapshot.sqlite
 RUN python scripts/build_dataset.py build --no-suggestions
 COPY web web
+# deploy gate: the pinned dataset verifies, and the KB and the suggestions shipped in the image were built from it
+RUN python scripts/build_dataset.py check --strict
 RUN useradd --create-home atlas && chown -R atlas /app
 USER atlas
 EXPOSE 8080

@@ -128,8 +128,12 @@ def build(graph_dir=GRAPH_DIR, out=KB_PATH):
                      r["organisations"], r["sectors"],
                      f'{r["country_names"]}; {r["publisher_name"]}') for r in rows])
     # the pinned dataset's identity, when graph_dir has a manifest (src/dataset.py); the adapter's guard checks it
-    manifest = graph_dir / "manifest.json"
-    snapshot_id = json.loads(manifest.read_text(encoding="utf-8")).get("snapshot_id", "") if manifest.exists() else ""
+    snapshot_id = ""
+    if (graph_dir / "manifest.json").exists():
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        import dataset
+        snapshot_id = dataset.verify(graph_dir)["snapshot_id"]    # a copy whose files differ is never stamped (D3)
     db.executemany("INSERT INTO kb_meta VALUES (?, ?)", [
         ("schema_version", SCHEMA_VERSION),
         ("built_on", datetime.date.today().isoformat()),

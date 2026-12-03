@@ -129,3 +129,32 @@ class MetaReportsTheGraph(unittest.TestCase):
         with mock.patch("ask.Engine", side_effect=RuntimeError("no key")):
             d = TestClient(server.app).get("/api/meta").json()["dataset"]
         self.assertEqual((d["activities"], d["graph"]["ok"]), (dataset.scope(SNAP)["activities"], None))
+
+
+class Pin(unittest.TestCase):
+    """scripts/build_dataset.py pin: staged then swapped, provenance copied, a changed dataset needs a new version."""
+    def test_pin_rules(self):
+        import importlib.util, tempfile
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("build_dataset", FA26 / "scripts" / "build_dataset.py")
+        bd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bd)
+        with tempfile.TemporaryDirectory() as t:
+            src, out = Path(t) / "graph", Path(t) / "pinned"
+            src.mkdir()
+            for p in SNAP.glob("*.csv"):
+                shutil.copyfile(p, src / p.name)
+            (src / "candidate.json").write_text(json.dumps({"built_runs": {"wfp": "r1"}}))
+            with mock.patch.object(bd.dataset, "DATASET_DIR", out), mock.patch("builtins.print"):
+                m = bd.pin(src, 1, "t", False)
+                self.assertEqual(m["candidate"]["built_runs"], {"wfp": "r1"})
+                self.assertEqual(dataset.verify(out)["snapshot_id"], dataset.manifest(SNAP)["snapshot_id"])
+                with self.assertRaises(SystemExit):
+                    bd.pin(src, 1, "t", False)                      # same version, no --force
+                bd.pin(src, 1, "t", True)                           # identical content may be re-pinned
+                with (src / "nodes_activities.csv").open("ab") as fh:
+                    fh.write(b"\n")
+                with self.assertRaises(SystemExit):
+                    bd.pin(src, 1, "t", True)                       # changed content needs a higher version
+                self.assertEqual(dataset.verify(out)["snapshot_id"], m["snapshot_id"])   # old pin intact
+                self.assertFalse((out.parent / ".pinned.staging").exists())
