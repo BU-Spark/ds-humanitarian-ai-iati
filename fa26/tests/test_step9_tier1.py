@@ -46,6 +46,13 @@ class YearBinding(unittest.TestCase):          # QF-14
         for y in [s for s in qframe.frame(q)["_spans"] if s["kind"] == "year"]:
             self.assertTrue(qframe.is_bound(y, v, q), y)
 
+    def test_sector_full_name_match_in_free_cypher_is_bound(self):
+        q = "How many activities are classified under Food assistance?"
+        sec = [x for x in qframe.frame(q)["_spans"] if x["kind"] == "sector"][0]
+        fv = lambda c: qframe.plan_view("free_cypher", {}, c)                       # noqa: E731
+        self.assertTrue(qframe.is_bound(sec, fv("MATCH (a)-[:CLASSIFIED_AS]->(s:Sector) WHERE toLower(s.name) CONTAINS 'food assistance' RETURN 1"), q))
+        self.assertFalse(qframe.is_bound(sec, fv("MATCH (a)-[:CLASSIFIED_AS]->(s:Sector) WHERE toLower(s.name) CONTAINS 'food' RETURN 1"), q))
+
     def test_open_range_wording_allows_one_side(self):
         for q, a in (("How much did WFP spend in USD since 2022?", {"date_from": "2022-01-01"}),
                      ("How many WFP transactions were dated before 2022?", {"date_to": "2022-01-01"})):

@@ -880,6 +880,12 @@ def _year_bound(y: int, view, text: str = "") -> bool:
     return open_ and any(l in near for _, _, l in fl)
 
 
+def _name_match(view, name: str) -> bool:
+    """A sector / SDG named in the question and matched in free Cypher by its full name on a name property
+    (CONTAINS, STARTS WITH, or a case-insensitive regex around the whole name) is applied."""
+    return any(p == "name" and re.sub(r"^\(\?i\)|\.\*", "", norm(l)).strip() == name for p, l in view.get("text_matches", []))
+
+
 def is_bound(span, view, text: str = "") -> bool:
     kind, val = span["kind"], span["value"]
     free = view["free"]
@@ -941,12 +947,14 @@ def is_bound(span, view, text: str = "") -> bool:
         code = val.split(":", 1)[-1]
         if not free:
             return _args_any(view, ("sector_key",), lambda k, x: x == val.lower())
-        return _filt_any(view, ("sector_key", "code", "name"), lambda p, op, l: l == val.lower() or (p == "code" and l == code)
-                         or (p == "name" and norm(l) == span["text"]))
+        return (_filt_any(view, ("sector_key", "code", "name"), lambda p, op, l: l == val.lower() or (p == "code" and l == code)
+                          or (p == "name" and norm(l) == span["text"]))
+                or _name_match(view, span["text"]))
     if kind == "sdg":
         if not free:
             return "sdg" in view["tool"] or _args_any(view, None, lambda k, x: x == val)
-        return _filt_any(view, ("sdg_key", "code", "name"), lambda p, op, l: l in (val, val.split(":")[-1]) or norm(l) == span["text"])
+        return (_filt_any(view, ("sdg_key", "code", "name"), lambda p, op, l: l in (val, val.split(":")[-1]) or norm(l) == span["text"])
+                or _name_match(view, span["text"]))
     return True
 
 
