@@ -40,6 +40,12 @@ class YearBinding(unittest.TestCase):          # QF-14
         self.assertFalse(qframe.is_bound(y, fv("MATCH (t:Transaction) WHERE t.date.year >= 2022 RETURN 1"), q))
         self.assertTrue(qframe.is_bound(y, fv("MATCH (t:Transaction) WHERE t.date.year = 2022 RETURN 1"), q))
 
+    def test_year_range_ends_bind_one_side_each(self):
+        q = "How many activities per publisher started in 2020 through 2025 inclusive?"
+        v = qframe.plan_view("activities_per_publisher", {"start_from": "2020-01-01", "start_to": "2026-01-01"})
+        for y in [s for s in qframe.frame(q)["_spans"] if s["kind"] == "year"]:
+            self.assertTrue(qframe.is_bound(y, v, q), y)
+
     def test_open_range_wording_allows_one_side(self):
         for q, a in (("How much did WFP spend in USD since 2022?", {"date_from": "2022-01-01"}),
                      ("How many WFP transactions were dated before 2022?", {"date_to": "2022-01-01"})):

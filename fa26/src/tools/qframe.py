@@ -844,6 +844,9 @@ def _open_range(y: int, text: str) -> bool:
     'until 2023', '2021 onwards'. Then a one-sided bound is what was asked."""
     t = norm(text or "")
     Y = str(y)
+    if re.search(rf"\b{Y}\s*(?:through|thru|to|until|till|and|-|\u2013)\s*(?:19|20)\d\d\b", t) or \
+            re.search(rf"\b(?:19|20)\d\d\s*(?:through|thru|to|until|till|and|-|\u2013)\s*{Y}\b", t):
+        return True                     # one end of a range ('2020 through 2025', 'between 2020 and 2025'): one side
     return bool(re.search(rf"\b(since|from|after|starting(?: in| from)?|beginning(?: in)?|before|until|till|up to|by|"
                           rf"through|prior to|no later than|depuis|apres|avant|jusqu'?a|desde|antes de|hasta)\s+"
                           rf"(?:the\s+)?(?:end of\s+|start of\s+|beginning of\s+)?(?:year\s+)?{Y}\b", t)
