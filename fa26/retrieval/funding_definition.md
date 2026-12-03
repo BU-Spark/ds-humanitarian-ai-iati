@@ -101,9 +101,10 @@ What the retrieval tools do, without changing any existing total:
   loaded, with the same country and year filters and the same evidence lists
   as the other money tools. It is not in the planner's tool catalogue.
 - `top_funders` marks a funder that is itself one of the three publishers
-  with `funder_publisher` and a `note`.
-- The coverage note of a money answer that spans several publishers says not
-  to add amounts across them.
+  with `funder_publisher`, and adds a `note` when it funds another
+  publisher's activities.
+- The coverage note of a funding answer that spans several publishers says
+  the figure can count this money twice.
 
 Left for the team to decide (it would change benchmark answers, so it is not
 done here):
