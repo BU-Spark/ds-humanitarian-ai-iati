@@ -180,9 +180,11 @@ def run_scope(args: dict, snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
     if what == "countries":
         rows = [{"key": c["code"], "value": c["name"], "evidence": [f"nodes_countries.csv:row:{i}"]}
                 for i, c in enumerate(rows_of("nodes_countries.csv"), start=1)]
-    elif what == "publishers":
+    elif what == "publishers":                  # each count cites its activity rows, as count_activities does
+        acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
         for slug, p in dataset.scope(snapshot_dir)["publishers"].items():
-            rows.append({"key": p["short"], "value": p["activities"], "evidence": ["manifest:nodes_activities.csv"]})
+            ev = [f"nodes_activities.csv:row:{i}" for i, a in acts if a["publisher"] == slug]
+            rows.append({"key": p["short"], "value": len(ev), "evidence": ev})
     elif what == "years":
         acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
         starts = [(a.get("start_actual") or a.get("start_planned"), i) for i, a in acts if a.get("start_actual") or a.get("start_planned")]
@@ -195,7 +197,8 @@ def run_scope(args: dict, snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
             rows.append({"key": "latest_end", "value": d[:10], "evidence": [f"nodes_activities.csv:row:{i}"]})
     else:
         table = "nodes_activities.csv" if what == "activities" else "nodes_transactions.csv"
-        rows = [{"key": "count", "value": m["files"][table]["rows"], "evidence": [f"manifest:{table}"]}]
+        n = m["files"][table]["rows"]               # every counted row is cited, as the count templates do
+        rows = [{"key": "count", "value": n, "evidence": [f"{table}:row:{i}" for i in range(1, n + 1)]}]
     return {"tool": SCOPE_TOOL, "params": {"what": what}, "cypher": "", "rows": rows, "coverage": "", "raw": {}}
 
 
