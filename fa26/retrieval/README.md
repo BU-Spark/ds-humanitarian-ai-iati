@@ -11,10 +11,10 @@ retrieval/
   schema_prototype.py node labels, relationship types, constraints, indexes, casts
   entities.py         curated tables: SAME_AS duplicates, AGENCY_OF hierarchies, aliases, placeholders
   resolve_entity.py   text -> graph IDs, plus the duplicate-organisation report
-  tools.py            the five query tools
+  tools.py            the six query tools
   validate_graph.py   post-load checks: constraints, orphans, required properties, source ids
   schema_export.py    the loaded graph's schema as XML, for the model's prompt
-  schema.xml          its output for the benchmark snapshot graph (regenerate after a reload)
+  schema.xml          its output for the pinned dataset (version 3; regenerate after a reload)
   schema_alignment.md differences from George's schema v0.1 and what to decide
   funding_definition.md which transaction type counts as "funding", why, and its caveats
   findings_negatives.md what negative transactions do in this data, and what is still unknown
@@ -84,7 +84,7 @@ transaction_totals("Incoming Funds", publisher="WFP", currency="USD", year_from=
 resolve_entity("UK government", "organisation")
 ```
 
-### Return format (all five tools)
+### Return format (all tools)
 
 ```python
 {
@@ -98,8 +98,10 @@ resolve_entity("UK government", "organisation")
 ```
 
 Activity rows carry `iati_identifier` and `publisher`. Aggregate rows carry
-`activity_ids` (first 20) with `n_activities`, and `publishers`, so every
-number is traceable to IATI records. `publisher` values are the slugs
+`activity_ids` (first 20) with `n_activities`, and `publishers`. Every row of
+every tool also cites the CSV rows it was computed from (`evidence` on
+`activities` and `shared_partners`, three lists per row on the money tools,
+see below), so every answer is traceable to IATI records. `publisher` values are the slugs
 `oxfamgb`, `oxfamus`, `wfp`.
 
 **Money and evidence.** The three money tools (`top_funders`,
@@ -137,7 +139,10 @@ Hunger-related activities. The year window means **active during**: start
 year ≤ `year_to` and end year (or start year if no end) ≥ `year_from`.
 `match_type` filters on why the hunger filter kept the activity:
 `"sector"`, `"sdg"`, `"keyword"`, `"keyword_over_sector"` or `"keyword_weak"`.
-Columns: `iati_identifier, publisher, title, status, start_date, end_date, countries, match_basis, confidence, humanitarian`.
+Columns: `iati_identifier, publisher, title, status, start_date, end_date, countries, match_basis, confidence, humanitarian, evidence`.
+`evidence` is the activity's own row in `nodes_activities.csv`, plus its
+`rel_targets_country.csv` row when a country filter was used, in the same
+`<file>.csv:row:<n>` format as the money tools.
 
 ### `shared_partners(publishers, country=None, limit=50)`
 
@@ -146,7 +151,13 @@ providing a transaction (funder) or receiving one (recipient). The
 publishers themselves, their duplicate refs and placeholder refs are
 excluded. Duplicate refs are merged with `entities.SAME_AS`; a government
 and its agencies (United States vs USAID) stay separate rows.
-Columns: `organisation_id, organisation, all_refs, publishers, via, roles, n_activities, activity_ids`.
+Columns: `organisation_id, organisation, all_refs, publishers, via, roles, n_activities, activity_ids, evidence`.
+`evidence` lists every source row that links the organisation to the
+publishers' activities: `rel_participates.csv` rows, `rel_transaction_edges.csv`
+rows with their `nodes_transactions.csv` rows, the `nodes_activities.csv` rows,
+and `rel_targets_country.csv` rows when a country filter was used. It is
+complete for all `n_activities` (over a thousand ids for the largest shared
+donors), while `activity_ids` still shows the first 20 only.
 
 ### `top_funders(country, transaction_types=("Incoming Funds",), year_from=None, year_to=None, limit=10, publisher=None, exclude_self=True)`
 
@@ -182,6 +193,16 @@ year filter is given. Answers "net WFP incoming funds in USD in 2020",
 "positive / negative total", "net expenditure by currency".
 Columns: `publisher, currency, amount, adjustments, net, n_transactions, n_adjustments, n_activities, activity_ids`, plus the evidence lists.
 
+### `cross_publisher_funding(transaction_type="Incoming Funds", country=None, year_from=None, year_to=None)`
+
+Money one publisher reports receiving from **another** publisher in the graph
+(WFP as provider of Oxfam GB's Incoming Funds). This is the money that can be
+counted twice when figures are added across publishers. It only measures the
+overlap; no other tool's totals change. See `funding_definition.md`.
+Columns: `provider, reported_by, currency, amount, adjustments, net, n_transactions, n_adjustments, n_activities, activity_ids, reported_by_amount, share_of_amount`, plus the evidence lists.
+`top_funders` rows whose funder is itself a publisher carry `funder_publisher`,
+and a `note` when that publisher funds another publisher's activities.
+
 ### `resolve_entity(text, kind)`
 
 `kind` is `"organisation"` or `"country"`. Order: exact match on ref or
@@ -214,10 +235,13 @@ from schema_export import graph_schema_xml
 system_prompt = "Graph schema:\n" + graph_schema_xml()
 ```
 
-The committed `schema.xml` (about 9 KB) was generated from the benchmark
-snapshot graph. The schema text in notebooks 05 and 06 was written by hand for
-the earlier graph and still names `PROVIDED_BY`, `value_num` and string
-dates, none of which exist in this graph.
+The committed `schema.xml` (about 9 KB) was generated on 2026-12-02 from a
+graph loaded with dataset version 3 (`fa26/benchmark/snapshot`, 449
+activities). Regenerate it whenever the pinned dataset changes: version 3
+added the `confidence`, `match_terms` and `review_status` properties on
+activities and three more `match_basis` values. The engine's planner prompt
+(`SCHEMA_SHORT` in `fa26/src/ask.py`) is a separate, hand-written summary of
+the same graph.
 
 ## Known limitations
 

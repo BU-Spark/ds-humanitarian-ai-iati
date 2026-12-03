@@ -62,7 +62,8 @@ June 2013, so the two are not comparable periods.
    provider. Donor money reported as Incoming Funds by WFP can therefore be
    reported again as Incoming Funds by Oxfam GB. The tools keep publishers and
    currencies on separate rows, so this only goes wrong if someone adds the
-   rows up.
+   rows up. See "Money reported by two publishers" below for what the tools
+   now do about it.
 3. **Oxfam GB's figure includes money from inside Oxfam.** 2,468 of its 4,594
    rows (GBP 119,431,535) name an Oxfam organisation as provider, 807 of them
    Oxfam GB itself (GBP 19,954,112). `top_funders` hides the self-provided
@@ -76,6 +77,44 @@ June 2013, so the two are not comparable periods.
 5. **About 23% of all transactions are negative** (37% of WFP's Incoming Funds
    rows, 27% of Oxfam GB's). The cause is not in the data; see the note on
    negative transactions when it is written.
+
+## Money reported by two publishers
+
+Added 2026-12-02 after client meeting #5 (2026-11-20), which asked the team to
+address double counting across publishers. Figures in this section are from
+dataset version 3 (pinned 2026-12-02, 449 activities); the Oxfam GB figures
+are the same as on the 2026-11-01 data above.
+
+| Provider | Reported by | Currency | Rows | Amount (positive) | Adjustments | Net | Share of Oxfam GB's amount |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| WFP | Oxfam GB | GBP | 225 | 199,548,739 | -7,659,571 | 191,889,168 | 37.4% |
+| Oxfam America | Oxfam GB | GBP | 141 | 4,643,221 | -512,867 | 4,130,354 | 0.9% |
+
+Only the WFP row can be double counted with another publisher's funding:
+WFP reports its own Incoming Funds from donors (in USD), and Oxfam GB reports
+money from WFP as Incoming Funds again (in GBP). Oxfam America reports no
+Incoming Funds at all, so its row is not in anyone else's total.
+
+What the retrieval tools do, without changing any existing total:
+
+- `cross_publisher_funding()` returns the table above from whatever graph is
+  loaded, with the same country and year filters and the same evidence lists
+  as the other money tools. It is not in the planner's tool catalogue.
+- `top_funders` marks a funder that is itself one of the three publishers
+  with `funder_publisher`, and adds a `note` when it funds another
+  publisher's activities.
+- The coverage note of a funding answer that spans several publishers says
+  the figure can count this money twice.
+
+Left for the team to decide (it would change benchmark answers, so it is not
+done here):
+
+- Whether "total funding" questions across publishers should subtract this
+  overlap, show it next to the total, or keep the current behaviour and rely
+  on the note.
+- The overlap is an upper bound. The data cannot show that a given Oxfam GB
+  row is the same money as a given WFP row, because WFP's rows do not name a
+  receiver, and the two publishers report in different currencies and periods.
 
 ## How to change the rule
 

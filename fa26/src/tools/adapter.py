@@ -15,10 +15,11 @@ Money tools take a ``measure`` argument: ``amount`` (positive transactions only,
 figure since 2026-10-23), ``adjustments`` (negative transactions) or ``net`` (amount + adjustments).
 Exactly one measure becomes the fact value; its ``evidence_<measure>`` list becomes the evidence.
 
-Evidence for ``activities`` and ``shared_partners`` is reconstructed from the pinned snapshot
-(iati_identifier -> ``nodes_activities.csv:row:<n>``) because those rows carry identifiers, not row ids.
-``shared_partners`` returns at most 20 activity ids per organisation (retrieval MAX_IDS_PER_ROW), so its
-evidence can be incomplete; the result says so in ``coverage``.
+Evidence for ``activities`` and ``shared_partners`` is the ``evidence`` list the retrieval tool returns
+on each row (complete, read from the graph's source ids). When a row has none (an older tools.py), it is
+reconstructed from the pinned snapshot (iati_identifier -> ``nodes_activities.csv:row:<n>``); for
+``shared_partners`` that fallback only covers the 20 activity ids shown per organisation (retrieval
+MAX_IDS_PER_ROW), and the result says so in ``coverage``.
 
 No Neo4j connection is made here. The retrieval callables are imported lazily on first use, or injected
 through ``impl=`` for offline tests.
@@ -238,12 +239,12 @@ def rows_to_facts(name: str, result: dict, measure: str, index: dict[str, str] |
     out = []
     if name == "rt_activities":
         for r in rows:
-            out.append({"key": r["iati_identifier"], "value": r.get("publisher"),
-                        "evidence": [index[r["iati_identifier"]]] if r["iati_identifier"] in index else []})
+            ev = r.get("evidence") or ([index[r["iati_identifier"]]] if r["iati_identifier"] in index else [])
+            out.append({"key": r["iati_identifier"], "value": r.get("publisher"), "evidence": list(ev)})
     elif name == "rt_shared_partners":
         for r in rows:
-            ev = sorted(index[a] for a in (r.get("activity_ids") or []) if a in index)
-            out.append({"key": r["organisation_id"], "value": r.get("n_activities"), "evidence": ev})
+            ev = r.get("evidence") or [index[a] for a in (r.get("activity_ids") or []) if a in index]
+            out.append({"key": r["organisation_id"], "value": r.get("n_activities"), "evidence": list(ev)})
     elif name == "rt_top_funders":
         for r in rows:
             out.append({"key": f"{r['funder_id']} [{r['currency']}]", "value": r[measure],
@@ -311,7 +312,7 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
         if name in MONEY_TOOLS:   # benchmark convention: a zero cites the tables searched
             rows = [{"key": "total", "value": 0, "evidence": sorted(res.get("evidence") or [])}]
     coverage = res.get("coverage_note") or ""
-    if name == "rt_shared_partners" and rows:
+    if name == "rt_shared_partners" and not all(r.get("evidence") for r in res.get("rows") or []):
         coverage = (coverage + " | evidence limited to the first 20 activities per organisation").strip(" |")
     return {"tool": name, "params": res.get("params", kwargs), "measure": measure if name in MONEY_TOOLS else None,
             "cypher": res.get("cypher", ""), "rows": rows, "coverage": coverage, "raw": for_model(res)}
