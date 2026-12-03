@@ -11,7 +11,7 @@ retrieval/
   schema_prototype.py node labels, relationship types, constraints, indexes, casts
   entities.py         curated tables: SAME_AS duplicates, AGENCY_OF hierarchies, aliases, placeholders
   resolve_entity.py   text -> graph IDs, plus the duplicate-organisation report
-  tools.py            the five query tools
+  tools.py            the six query tools
   validate_graph.py   post-load checks: constraints, orphans, required properties, source ids
   schema_export.py    the loaded graph's schema as XML, for the model's prompt
   schema.xml          its output for the pinned dataset (version 3; regenerate after a reload)
@@ -156,7 +156,7 @@ Columns: `organisation_id, organisation, all_refs, publishers, via, roles, n_act
 publishers' activities: `rel_participates.csv` rows, `rel_transaction_edges.csv`
 rows with their `nodes_transactions.csv` rows, the `nodes_activities.csv` rows,
 and `rel_targets_country.csv` rows when a country filter was used. It is
-complete for all `n_activities` (a few thousand ids for the largest shared
+complete for all `n_activities` (over a thousand ids for the largest shared
 donors), while `activity_ids` still shows the first 20 only.
 
 ### `top_funders(country, transaction_types=("Incoming Funds",), year_from=None, year_to=None, limit=10, publisher=None, exclude_self=True)`
@@ -200,8 +200,8 @@ Money one publisher reports receiving from **another** publisher in the graph
 counted twice when figures are added across publishers. It only measures the
 overlap; no other tool's totals change. See `funding_definition.md`.
 Columns: `provider, reported_by, currency, amount, adjustments, net, n_transactions, n_adjustments, n_activities, activity_ids, reported_by_amount, share_of_amount`, plus the evidence lists.
-`top_funders` rows whose funder is itself a publisher carry `funder_publisher`
-and a `note` for the same reason.
+`top_funders` rows whose funder is itself a publisher carry `funder_publisher`,
+and a `note` when that publisher funds another publisher's activities.
 
 ### `resolve_entity(text, kind)`
 

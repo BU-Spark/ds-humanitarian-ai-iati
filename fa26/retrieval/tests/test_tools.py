@@ -371,11 +371,14 @@ def test_cross_publisher_funding_matches_pandas(csv):
 
 
 def test_cross_publisher_funding_filters_and_errors(csv):
-    prov, _ = pandas_cross(csv, code="SS", year_from=2020)
+    prov, t = pandas_cross(csv, code="SS", year_from=2020)
     r = cross_publisher_funding(country="South Sudan", year_from=2020)
     got = {(x["provider"], x["reported_by"], x["currency"]): x["amount"] for x in r["rows"]}
     exp = prov[prov.value > 0].groupby(["provider", "publisher", "currency"]).value.sum()
     assert got == pytest.approx(exp.to_dict(), abs=0.005) and got
+    for x in r["rows"]:                                              # the denominator takes the same filters
+        whole = t[(t.publisher == x["reported_by"]) & (t.currency == x["currency"])].value
+        assert x["reported_by_amount"] == pytest.approx(whole[whole > 0].sum(), abs=0.005)
     assert all(any(e.startswith("rel_targets_country.csv") for e in x["evidence_amount"]) for x in r["rows"])
     assert cross_publisher_funding(("Incoming Funds", "Expenditure"))["status"] == "error"
     assert cross_publisher_funding(country="Kenya")["status"] == "error"
@@ -389,7 +392,10 @@ def test_funder_that_is_a_publisher_is_flagged(csv):
     wfp = next(x for x in rows if x["funder_id"] == "XM-DAC-41140")
     assert wfp["funder_publisher"] == "wfp" and "do not add" in wfp["note"]
     assert {x["funder_id"] for x in rows if "funder_publisher" in x} == {x["funder_id"] for x in rows} & publisher_refs
-    assert "do not add amounts across publishers" in transaction_totals()["coverage_note"]
+    own = top_funders("South Sudan", publisher="Oxfam GB", exclude_self=False, limit=50)["rows"]
+    own = [x for x in own if x.get("funder_publisher") == "oxfamgb"]     # a publisher paying itself: flag, no note
+    assert own and all("note" not in x for x in own)
+    assert "count it twice" in transaction_totals()["coverage_note"]
     assert "across publishers" not in transaction_totals(publisher="WFP")["coverage_note"]
     assert "across publishers" not in transaction_totals("Expenditure")["coverage_note"]
 

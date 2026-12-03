@@ -202,8 +202,8 @@ def _coverage(publishers=None, year_from=None, money=False, types=(), sectors=Fa
                      "as `adjustments`, and `net` = amount + adjustments.")
     if money and len(pubs) > 1 and FUNDING_TRANSACTION_TYPE in types:
         parts.append("One publisher can be the provider of another publisher's Incoming Funds (WFP funds Oxfam GB "
-                     "activities), so the same money can be reported by both: do not add amounts across "
-                     "publishers. cross_publisher_funding() gives the overlap.")
+                     "activities), so the same money can be reported by both, and a figure that spans publishers "
+                     "can count it twice. tools.cross_publisher_funding() measures that overlap.")
     if "oxfamus" in pubs:
         parts.append("Oxfam America publishes 11 activities (2017-2018) with no funders, partners or "
                      "sector codes, so it contributes little or nothing here.")
@@ -488,7 +488,8 @@ def top_funders(country, transaction_types=(FUNDING_TRANSACTION_TYPE,), year_fro
         net, n_transactions, n_adjustments, first_date, last_date,
         publishers, n_activities, activity_ids, evidence_amount,
         evidence_adjustments, evidence_net. A funder that is itself one of
-        the three publishers also has funder_publisher (its slug) and a note.
+        the three publishers also has funder_publisher (its slug), and a note
+        when it funds another publisher's activities.
     Example: top_funders("Somalia", year_from=2022, limit=5)
     """
     raw = {"country": country, "transaction_types": transaction_types, "year_from": year_from,
@@ -527,9 +528,10 @@ def top_funders(country, transaction_types=(FUNDING_TRANSACTION_TYPE,), year_fro
             r["note"] = E.PLACEHOLDERS[r["funder_id"]]
         elif r["funder_id"] in pubs:
             r["funder_publisher"] = pubs[r["funder_id"]]
-            r["note"] = (f"{PUBLISHER_LABELS[pubs[r['funder_id']]]} is itself a publisher in this graph. Money it "
-                         "passes on here can also be in its own Incoming Funds from its donors, so do not add "
-                         "this row to those.")
+            if set(r["publishers"]) - {r["funder_publisher"]}:      # it funds another publisher's activities
+                r["note"] = (f"{PUBLISHER_LABELS[r['funder_publisher']]} is itself a publisher in this graph. If it "
+                             "reports Incoming Funds of its own, the money it passes on here can be in those too, "
+                             "so do not add this row to them.")
     return out
 
 
