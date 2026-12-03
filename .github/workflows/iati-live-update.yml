@@ -63,7 +63,9 @@ jobs:
         run: python src/live_updates.py --status
       # weekly re-pin, reviewed by a person: when the refreshed candidate differs from the pinned dataset, pin it as
       # version N+1, recompute both answer keys, the KB and the page data, run the tests, and open a pull request.
-      # Merging it starts iati-release.yml (graph load, suggestions, deploy). Nothing here touches the live site.
+      # After a person merges it, the release runs locally: bash fa26/scripts/release.sh <branch> (graph load, suggestions,
+      # deploy gate, deploy; credentials stay in fa26/.env, no repository secrets). Nothing here touches the live site.
+      # GitHub runs scheduled workflows only from the default branch, so this job starts once the file reaches main.
       - name: Compare the candidate with the pinned dataset
         id: diff
         run: |
@@ -91,7 +93,7 @@ jobs:
           git add benchmark web/static
           git commit -q -m "Weekly re-pin $day (dataset version bump, answer keys recomputed)"
           git push -u origin "$br"
-          gh pr create --base main --head "$br" --title "Weekly data re-pin $day" --body-file /tmp/repin.md
+          gh pr create --base dev --head "$br" --title "Weekly data re-pin $day" --body-file /tmp/repin.md
       # saved on failure too, so the failure count and the last error carry over to the next run
       - name: Save snapshot store, updater state and graph
         if: always()

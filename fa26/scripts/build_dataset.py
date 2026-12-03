@@ -19,7 +19,7 @@
         the weekly re-pin (2026-12-03, reviewed through a pull request): pin the candidate as version N+1, set the
         benchmark id to iati-v<N+1>-100-<date>, recompute both benchmark answer keys and controls, rebuild the KB and
         the page data. Suggestions are not rebuilt here: they need the graph loaded with the new data, which the
-        release job does after the pull request is merged.
+        release step does after the pull request is merged (bash fa26/scripts/release.sh <branch>).
 
 The dataset directory is IATI_DATASET_DIR, else fa26/benchmark/snapshot. The pipeline and the scheduled refresh
 (src/live_updates.py) write fa26/data/graph (IATI_GRAPH_DIR); that output goes live only through `pin` here.
@@ -132,7 +132,7 @@ def repin(src: Path, summary: Path | None) -> None:
             sys.exit(f"{st[0]} failed:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
     from config import KB_PATH
     from kb import build as kb_build
-    kb_build.build(dataset.DATASET_DIR, KB_PATH)          # the KB only: suggestions wait for the graph (release job)
+    kb_build.build(dataset.DATASET_DIR, KB_PATH)          # the KB only: suggestions wait for the graph (release.sh)
     d = m["dataset"]
     lines = [f"Weekly re-pin: dataset version {old.get('version')} -> {version}, benchmark id `{bid}`.", "",
              "| | before | after |", "|---|---|---|",
@@ -143,7 +143,7 @@ def repin(src: Path, summary: Path | None) -> None:
         lines.append(f"| {p['short']} activities | {(old_d.get('publishers') or {}).get(slug, {}).get('activities')} | {p['activities']} |")
     lines += ["", "Recomputed: both benchmark answer keys and controls, the KB, the page data. Scores from earlier "
               "versions are not comparable; rerun the baseline after merging.",
-              "After merge, the release job loads the graph, rebuilds the suggestions and deploys "
+              "After merge, run `bash fa26/scripts/release.sh <branch>` locally: it loads the graph, rebuilds the suggestions and deploys "
               "(the site answers 503 between the graph load and the deploy)."]
     if summary:
         Path(summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
