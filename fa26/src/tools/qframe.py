@@ -741,6 +741,27 @@ def _resolve_params(cy: str, params: dict | None) -> str:
     return re.sub(r"\$(\w+)", sub, cy or "")
 
 
+_CLAUSE = r"(?i)\b(?:optional\s+match|match|where|with|return|unwind|call|order\s+by|limit|union)\b"
+
+
+def _restricting_part(body: str) -> str:
+    """Remove the parts of a Cypher body whose literals do not restrict the rows (review E11): CASE ... END
+    expressions, OPTIONAL MATCH patterns (unless the query later requires the optional match with IS NOT NULL), and a
+    WHERE clause that contains a tautological disjunct ('OR true', 'OR 1 = 1')."""
+    b = re.sub(r"(?is)\bcase\b.*?\bend\b", " ", body)
+    if not re.search(r"(?i)\bis\s+not\s+null\b", b):
+        b = re.sub(rf"(?is)\boptional\s+match\b.*?(?={_CLAUSE[4:]}|$)", " ", b)
+    parts = re.split(r"(?i)(\bwhere\b)", b)
+    out = []
+    for i, p in enumerate(parts):
+        if i > 0 and parts[i - 1].lower() == "where":
+            clause = re.split(_CLAUSE, p, maxsplit=1)
+            if re.search(r"(?i)\bor\s+(?:true\b|1\s*=\s*1\b|'?x'?\s*=\s*'?x'?)", clause[0]):
+                p = p[len(clause[0]):] if len(clause) > 1 else ""
+        out.append(p)
+    return "".join(out)
+
+
 def parse_cypher(cy: str, params: dict | None = None) -> dict:
     """{filters: [(prop, op, literal)], struct: text, text_matches: [(operand, literal)], fulltext: bool}.
     Comments removed; filters and struct come from the part before the last RETURN; struct has string literals and
@@ -748,6 +769,7 @@ def parse_cypher(cy: str, params: dict | None = None) -> dict:
     s = re.sub(r"//[^\n]*|/\*.*?\*/", " ", _resolve_params(cy, params), flags=re.S)
     rets = list(re.finditer(r"(?i)\breturn\b", s))
     body = s[:rets[-1].start()] if rets else s
+    body = _restricting_part(body)
     filters = []
     for m in re.finditer(rf"(\w+)\s*:\s*{_LIT}", body):
         filters.append((m.group(1).lower(), ":", _lit(m, 2)))
@@ -822,6 +844,8 @@ def _filt_any(view, props, pred):
     for p, op, lit in view["filters"]:
         if props is not None and p not in props:
             continue
+        if op in ("<>", "!="):
+            continue                     # "code <> 'SO'" excludes the value; it never applies it (review E11)
         if lit.startswith("$"):
             if p in (props or PARAM_PROPS):
                 return True
@@ -902,6 +926,10 @@ def is_bound(span, view, text: str = "") -> bool:
             return _args_any(view, None, lambda k, x: val in x)
         return _filt_any(view, None, lambda p, op, l: val in l)
     if kind == "attribute":
+        if ATTRIBUTES[val][1] == r"humanitarian" and re.search(r"\b(not|non|no)[\s-]+(?:marked\s+(?:as\s+)?)?humanitarian", norm(text or "")):
+            # "not humanitarian": a plan that keeps humanitarian=1 states the opposite (review E12)
+            if not view["free"] and any(k == "humanitarian" and x in ("1", "true") for k, xs in view["args"].items() for x in xs):
+                return False
         return re.search(ATTRIBUTES[val][1], view["struct"]) is not None
     if kind in ("publisher", "publisher_ambiguous"):
         slugs = {val} if kind == "publisher" else {"oxfamgb", "oxfamus"}
@@ -1122,6 +1150,9 @@ def render_plan(tool, args) -> str | None:
             return None
         phrases = []
         for k, v in args.items():
+            if tool == "rt_activities" and k in ("year_from", "year_to") and re.fullmatch(r"\d{4}", str(v)):
+                phrases.append(f"active {'from' if k == 'year_from' else 'up to'} {v}")     # active in, not started in
+                continue
             ph = _arg_phrase(k, v)
             if ph is None or ph is False:
                 return None
@@ -1198,6 +1229,20 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
             res.update(action="topic_clarify", clarify=topic_clarify(topic, fr, kb_hits(topic, fr)))
             res["notes"].append(f"Q4: {fr['intent']} via keyword matching (CONTAINS/STARTS WITH/regex/split/full-text) "
                                 f"in free_cypher -> blocked, clarify topic_scope ({topic!r})")
+            return res
+    # free Cypher that sums money: never add WFP's mirrored commitments and expenditure, never add currencies (E11)
+    if view["free"] and re.search(r"(?i)\bsum\s*\(\s*[\w.]*value", cypher or ""):
+        types = {l for p, op, l in view["filters"] if p in ("type", "type_name")}
+        if {"2", "4"} <= types or {"outgoing commitment", "expenditure"} <= types:
+            res.update(action="retry", error=("Commitments (type 2) and expenditure (type 4) must not be added: WFP reports "
+                                              "the same money as both. Total one transaction type."))
+            res["notes"].append("Q4: free_cypher sums transaction types 2 and 4 together -> retry")
+            return res
+        tail = re.split(r"(?i)\breturn\b", re.sub(r"//[^\n]*", " ", cypher or ""))[-1].lower()
+        if not any(p in ("currency", "default_currency") for p, op, l in view["filters"]) and "currency" not in tail:
+            res.update(action="retry", error=("A money total must be per currency (amounts are never converted): filter "
+                                              "one currency or return the currency in the key, e.g. t.currency AS key."))
+            res["notes"].append("Q4: free_cypher money total with no currency -> retry")
             return res
     # a list question answered by a scalar count
     if fr["intent"] == "list" and tool in SCALAR_COUNT_TOOLS:

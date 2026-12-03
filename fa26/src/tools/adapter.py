@@ -316,7 +316,9 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
     if name == "rt_shared_partners" and not all(r.get("evidence") for r in res.get("rows") or []):
         coverage = (coverage + " | evidence limited to the first 20 activities per organisation").strip(" |")
     return {"tool": name, "params": res.get("params", kwargs), "measure": measure if name in MONEY_TOOLS else None,
-            "cypher": res.get("cypher", ""), "rows": rows, "coverage": coverage, "raw": for_model(res)}
+            "cypher": res.get("cypher", ""), "rows": rows, "coverage": coverage, "raw": for_model(res),
+            # a list that filled its limit may have been cut: say so instead of presenting it as complete (E10)
+            "truncated": bool(name == "rt_activities" and kwargs.get("limit") and len(rows) >= int(kwargs["limit"]))}
 
 
 def run_any(run_cypher, name: str, args: dict, **kw) -> dict:

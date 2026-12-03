@@ -144,6 +144,7 @@ class S(TypedDict, total=False):
     error: Optional[str]; retries: int; rows: list; facts: dict; model_calls: int; timings: dict
     tokens: dict; cache: dict; plan_out: dict; checks: list; coverage_error: Optional[str]
     frame_text: str; prior_texts: list; frame: dict; options: list; q4_retried: bool; kb_no_match: bool; no_match: bool
+    exec_params: Optional[dict]; coverage_note: Optional[str]; list_truncated: bool
     list_total: Optional[int]; db_unavailable: bool; unavailable_kind: str; chat: str; after_clarify: bool
 
 
@@ -426,9 +427,11 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                         "error": f"{st['tool']} returned 0 with no evidence (no source row and no searched table cited)"}
             if not res["rows"]:
                 # a deterministic tool ran and matched nothing: that is the result. No retry (a retry only pushes the
-                # planner to another definition) (QF-19)
-                return {"rows": [], "cypher": res["cypher"], "args": res["params"], "cache": st_cache, "error": None,
-                        "no_match": True, "explanation": no_match_text(st["tool"], st.get("args")),
+                # planner to another definition) (QF-19); the tool's own coverage note says why when it knows (E9)
+                cov = (res.get("coverage") or "").strip() if str(st["tool"]).startswith("rt_") else ""
+                return {"rows": [], "cypher": res["cypher"], "args": st.get("args") if str(st["tool"]).startswith("rt_") else res["params"],
+                        "cache": st_cache, "error": None, "coverage_note": cov or None,
+                        "no_match": True, "explanation": no_match_text(st["tool"], st.get("args")) + (f" Note: {cov}" if cov else ""),
                         "checks": list(st.get("checks") or []) + [f"{st['tool']} returned no rows -> no-match answer (no retry)"]}
             list_total = None
             if st["tool"] == "kb_search" and res["rows"]:
@@ -438,8 +441,17 @@ def build_router(llm, run_cypher, system=None, reason_codes=REASON_CODES, max_re
                 raw_total = (res.get("raw") or {}).get("mention_all")
                 list_total = raw_total if isinstance(raw_total, int) else qframe.kb_count(
                     prm.get("query"), prm.get("country"), prm.get("publisher"))
-            return {"list_total": list_total, "rows": res["rows"], "cypher": res["cypher"], "args": res["params"], "cache": st_cache,
-                    "error": None}
+            # the plan in the user's terms stays the args (render_plan, sentence); the retrieval tool's internal Cypher
+            # parameters (SAME_AS maps, exclusions) go to exec_params and never to the page (review E6)
+            shown_args = res["params"] if not str(st["tool"]).startswith("rt_") else {**(st.get("args") or {}), **(
+                {"measure": res["measure"]} if res.get("measure") else {})}
+            # a retrieval tool's coverage note is computed for this call (e.g. "the reporting publisher is excluded");
+            # a template's coverage text is static documentation and stays out of the answer
+            cov = (res.get("coverage") or "").strip() if str(st["tool"]).startswith("rt_") else ""
+            return {"list_total": list_total, "list_truncated": bool(res.get("truncated")), "rows": res["rows"], "cypher": res["cypher"], "args": shown_args,
+                    "exec_params": res["params"] if str(st["tool"]).startswith("rt_") else None, "cache": st_cache,
+                    "coverage_note": cov or None, "error": None,
+                    "checks": list(st.get("checks") or []) + ([f"tool coverage note: {cov[:300]}"] if cov else [])}
         except ToolClarification as e:
             ids = [str(c.get("id") or c.get("code") or c.get("ref") or "") if isinstance(c, dict) else str(c) for c in e.candidates]
             scope = "country_scope" if ids and all(len(i) == 2 and i.isupper() for i in ids) else "organisation_scope"
@@ -704,6 +716,8 @@ class Engine:
                "chat": st.get("chat"),
                "list_total": st.get("list_total") if status == "answer" else None,
                "no_match": bool(status == "answer" and (st.get("no_match") or st.get("kb_no_match"))),
+               "coverage_note": st.get("coverage_note") if status == "answer" else None,
+               "list_truncated": bool(status == "answer" and st.get("list_truncated")),
                "unavailable": "database" if st.get("db_unavailable") else st.get("unavailable_kind"),
                "understood_as": qframe.render_plan(st.get("tool"), st.get("args"))
                                 if status == "answer" and st.get("tool") and not st.get("db_unavailable") else None,
@@ -715,7 +729,7 @@ class Engine:
             # wording stay in the answer (shown under Details), status and reasons are unchanged
             r = turns.reply("off_topic")
             out.update(chat="off_topic", detail=out["explanation"], explanation=r["explanation"], options=r["options"])
-        out["sentence"] = (say.sentence(out["tool"], out["args"], out["facts"], out["list_total"])
+        out["sentence"] = (say.sentence(out["tool"], out["args"], out["facts"], out["list_total"], out["list_truncated"])
                            if status == "answer" and out["facts"] and not out["error"] else None)
         out["evidence_count"] = sum(len(f["evidence"]) for f in out["facts"].values())
         bad = invalid_reasons(out["reasons"], OUTPUT_REASON_CODES)

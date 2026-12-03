@@ -62,7 +62,7 @@ def _num(v):
         return None
 
 
-def sentence(tool, args, facts: dict, list_total=None) -> str | None:
+def sentence(tool, args, facts: dict, list_total=None, truncated: bool = False) -> str | None:
     """The sentence, or None (see the module note for when there is none)."""
     if not facts or tool in NO_SENTENCE:
         return None
@@ -80,6 +80,8 @@ def sentence(tool, args, facts: dict, list_total=None) -> str | None:
             # the ranked list also holds activities that match only part of the query
             return (f"{t:,} {'activity mentions' if t == 1 else 'activities mention'} every part of the {ph}; "
                     f"the list below shows the {n} closest matches.")
+        if truncated:      # the tool's row limit was reached: more may match (review E10)
+            return f"The list below shows the first {n} activities for the {ph}; more may match, so narrow the question to see them all."
         return f"The list below shows {n} {'activity' if n == 1 else 'activities'} for the {ph}."
     money = tool in MONEY_TOOLS
     if len(items) == 1:

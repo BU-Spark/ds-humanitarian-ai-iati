@@ -166,7 +166,8 @@ function turnHtml(res) {
     const shown = facts.slice(0, isList(a) ? 10 : 6);
     body += `<div class="tfacts${isList(a) ? ' tlist' : ''}">${shown.map(([key, f]) => fmtFact(key, f, isList(a))).join('')}</div>`;
     const total = Math.max(Number.isFinite(a.list_total) ? a.list_total : 0, facts.length);
-    if (total > shown.length) body += `<p class="tmore">Showing ${shown.length} of ${total.toLocaleString('en-US')}; ask to narrow down.</p>`;
+    if (a.list_truncated) body += `<p class="tmore">Showing the first ${shown.length}; more may match. Ask to narrow down.</p>`;
+    else if (total > shown.length) body += `<p class="tmore">Showing ${shown.length} of ${total.toLocaleString('en-US')}; ask to narrow down.</p>`;
   }
   if (k !== 'answer' && expl) body += `<p class="texpl">${esc(expl)}</p>`;
   if (opts.length) body += `<div class="opts">${opts.map(o => `<button type="button" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
