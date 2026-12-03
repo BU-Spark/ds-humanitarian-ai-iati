@@ -392,12 +392,13 @@ def test_funder_that_is_a_publisher_is_flagged(csv):
     wfp = next(x for x in rows if x["funder_id"] == "XM-DAC-41140")
     assert wfp["funder_publisher"] == "wfp" and "do not add" in wfp["note"]
     assert {x["funder_id"] for x in rows if "funder_publisher" in x} == {x["funder_id"] for x in rows} & publisher_refs
-    own = top_funders("South Sudan", publisher="Oxfam GB", exclude_self=False, limit=50)["rows"]
-    own = [x for x in own if x.get("funder_publisher") == "oxfamgb"]     # a publisher paying itself: flag, no note
+    both = top_funders("South Sudan", publisher="Oxfam GB", exclude_self=False, limit=50)["rows"]
+    own = [x for x in both if x.get("funder_publisher") == "oxfamgb"]    # a publisher paying itself: flag, no note
     assert own and all("note" not in x for x in own)
+    assert "do not add" in next(x for x in both if x["funder_id"] == "XM-DAC-41140")["note"]   # WFP keeps its note
     assert "count it twice" in transaction_totals()["coverage_note"]
-    assert "across publishers" not in transaction_totals(publisher="WFP")["coverage_note"]
-    assert "across publishers" not in transaction_totals("Expenditure")["coverage_note"]
+    assert "count it twice" not in transaction_totals(publisher="WFP")["coverage_note"]
+    assert "count it twice" not in transaction_totals("Expenditure")["coverage_note"]
 
 
 # -------------------------------------------------- shared_partners --
