@@ -8,7 +8,8 @@ so the suite runs on the summer graph and on the cleaned one."""
 import pytest
 
 import entities as E
-from tools import activities, shared_partners, top_funders, funding_over_time, transaction_totals, for_model, PUBLISHER_LABELS
+from tools import (activities, shared_partners, top_funders, funding_over_time, transaction_totals,
+                   cross_publisher_funding, for_model, PUBLISHER_LABELS)
 
 pytestmark = pytest.mark.usefixtures("graph_db")
 CANON = {v: c for c, vs in E.SAME_AS.items() for v in vs}
@@ -329,6 +330,68 @@ def test_money_tools_carry_evidence(csv):
         "nodes_transactions.csv", "nodes_activities.csv", "rel_targets_country.csv", "rel_transaction_edges.csv"}
     f = funding_over_time(publisher="WFP", year_from=2023, year_to=2023)["rows"][0]
     assert len([e for e in f["evidence_net"] if e.startswith("nodes_transactions.csv")]) == f["n_transactions"]
+
+
+# ------------------------------------------ cross_publisher_funding --
+def pandas_cross(csv, code=None, year_from=None):
+    """Incoming Funds whose provider is one of the publishers, other than the one reporting the activity."""
+    act, tx, txe, rep = csv["act"], csv["tx"], csv["txe"], csv["rep"]
+    reporter = rep.set_index("iati_identifier").org_ref.map(canon)
+    slug_of = {reporter[a]: p for a, p in zip(act.iati_identifier, act.publisher)}     # canonical ref -> slug
+    t = tx[tx.type == "1"]
+    if code:
+        t = t[t.iati_identifier.isin(act[act.countries.apply(lambda cc: code in cc)].iati_identifier)]
+    if year_from:
+        t = t[t.year >= year_from]
+    prov = txe[txe.edge == "PROVIDED_BY"].merge(t, on="tx_id", suffixes=("_edge", ""))
+    prov["org"] = prov.org_ref.map(canon)
+    prov = prov[prov.org.isin(slug_of) & (prov.org != prov.iati_identifier.map(reporter))]
+    prov["provider"] = prov.org.map(slug_of)
+    return prov, t
+
+
+def test_cross_publisher_funding_matches_pandas(csv):
+    prov, t = pandas_cross(csv)
+    r = cross_publisher_funding()
+    assert r["status"] == "ok"
+    exp = prov.groupby(["provider", "publisher", "currency"])
+    assert {(x["provider"], x["reported_by"], x["currency"]) for x in r["rows"]} == set(exp.groups)
+    assert ("wfp", "oxfamgb", "GBP") in exp.groups                    # the overlap the client slides name
+    for x in r["rows"]:
+        g = exp.get_group((x["provider"], x["reported_by"], x["currency"]))
+        assert x["amount"] == pytest.approx(g.value[g.value > 0].sum(), abs=0.005)
+        assert x["net"] == pytest.approx(g.value.sum(), abs=0.005)
+        assert x["n_transactions"] == len(g)
+        whole = t[(t.publisher == x["reported_by"]) & (t.currency == x["currency"])].value
+        assert x["reported_by_amount"] == pytest.approx(whole[whole > 0].sum(), abs=0.005)
+        assert x["share_of_amount"] == pytest.approx(x["amount"] / x["reported_by_amount"])
+        assert 0 < x["share_of_amount"] <= 1
+        assert set(g.source_id) | set(g.source_id_edge) <= set(x["evidence_net"])
+        assert len([e for e in x["evidence_net"] if e.startswith("nodes_transactions.csv")]) == len(g)
+
+
+def test_cross_publisher_funding_filters_and_errors(csv):
+    prov, _ = pandas_cross(csv, code="SS", year_from=2020)
+    r = cross_publisher_funding(country="South Sudan", year_from=2020)
+    got = {(x["provider"], x["reported_by"], x["currency"]): x["amount"] for x in r["rows"]}
+    exp = prov[prov.value > 0].groupby(["provider", "publisher", "currency"]).value.sum()
+    assert got == pytest.approx(exp.to_dict(), abs=0.005) and got
+    assert all(any(e.startswith("rel_targets_country.csv") for e in x["evidence_amount"]) for x in r["rows"])
+    assert cross_publisher_funding(("Incoming Funds", "Expenditure"))["status"] == "error"
+    assert cross_publisher_funding(country="Kenya")["status"] == "error"
+    empty = cross_publisher_funding(year_from=1990, year_to=1990)
+    assert empty["status"] == "no_results" and empty["evidence"]
+
+
+def test_funder_that_is_a_publisher_is_flagged(csv):
+    publisher_refs = set(csv["rep"].org_ref.map(canon))
+    rows = top_funders("South Sudan", publisher="Oxfam GB", limit=50)["rows"]
+    wfp = next(x for x in rows if x["funder_id"] == "XM-DAC-41140")
+    assert wfp["funder_publisher"] == "wfp" and "do not add" in wfp["note"]
+    assert {x["funder_id"] for x in rows if "funder_publisher" in x} == {x["funder_id"] for x in rows} & publisher_refs
+    assert "do not add amounts across publishers" in transaction_totals()["coverage_note"]
+    assert "across publishers" not in transaction_totals(publisher="WFP")["coverage_note"]
+    assert "across publishers" not in transaction_totals("Expenditure")["coverage_note"]
 
 
 # -------------------------------------------------- shared_partners --

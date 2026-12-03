@@ -151,6 +151,16 @@ def _publisher_ref(slug):
     return _PUB_REFS.get(slug)
 
 
+def _publisher_slugs():
+    """canonical organisation ref -> publisher slug, for the three publishers."""
+    out = {}
+    for slug in PUBLISHER_LABELS:
+        ref = _publisher_ref(slug)
+        if ref:
+            out[CANON.get(ref, ref)] = slug
+    return out
+
+
 def _self_refs(slugs, placeholders=True):
     """Each publisher's own ref plus its SAME_AS variants (and placeholders)."""
     refs = set(E.PLACEHOLDERS) if placeholders else set()
@@ -190,6 +200,10 @@ def _coverage(publishers=None, year_from=None, money=False, types=(), sectors=Fa
         parts.append("Amounts are summed per currency with no conversion. `amount` counts positive "
                      "transactions only; negative transactions (about 23% of rows) are reported separately "
                      "as `adjustments`, and `net` = amount + adjustments.")
+    if money and len(pubs) > 1 and FUNDING_TRANSACTION_TYPE in types:
+        parts.append("One publisher can be the provider of another publisher's Incoming Funds (WFP funds Oxfam GB "
+                     "activities), so the same money can be reported by both: do not add amounts across "
+                     "publishers. cross_publisher_funding() gives the overlap.")
     if "oxfamus" in pubs:
         parts.append("Oxfam America publishes 11 activities (2017-2018) with no funders, partners or "
                      "sector codes, so it contributes little or nothing here.")
@@ -473,7 +487,8 @@ def top_funders(country, transaction_types=(FUNDING_TRANSACTION_TYPE,), year_fro
     Returns: rows of funder_id, funder, all_refs, currency, amount, adjustments,
         net, n_transactions, n_adjustments, first_date, last_date,
         publishers, n_activities, activity_ids, evidence_amount,
-        evidence_adjustments, evidence_net.
+        evidence_adjustments, evidence_net. A funder that is itself one of
+        the three publishers also has funder_publisher (its slug) and a note.
     Example: top_funders("Somalia", year_from=2022, limit=5)
     """
     raw = {"country": country, "transaction_types": transaction_types, "year_from": year_from,
@@ -506,9 +521,15 @@ def top_funders(country, transaction_types=(FUNDING_TRANSACTION_TYPE,), year_fro
                   "for external funders)")
     out = _money(_run(TOP_FUNDERS_CYPHER, params, note, empty + "."),
                  _searched("rel_transaction_edges.csv", publisher=slug, country=code))
+    pubs = _publisher_slugs() if out["rows"] else {}
     for r in out["rows"]:
         if r["funder_id"] in E.PLACEHOLDERS:
             r["note"] = E.PLACEHOLDERS[r["funder_id"]]
+        elif r["funder_id"] in pubs:
+            r["funder_publisher"] = pubs[r["funder_id"]]
+            r["note"] = (f"{PUBLISHER_LABELS[pubs[r['funder_id']]]} is itself a publisher in this graph. Money it "
+                         "passes on here can also be in its own Incoming Funds from its donors, so do not add "
+                         "this row to those.")
     return out
 
 
@@ -649,4 +670,81 @@ def transaction_totals(transaction_type=FUNDING_TRANSACTION_TYPE, publisher=None
                   _searched(publisher=slug, country=code))
 
 
-TOOLS = {f.__name__: f for f in (activities, shared_partners, top_funders, funding_over_time, transaction_totals)}
+CROSS_PUBLISHER_CYPHER = """
+MATCH (rep:Organisation)-[:REPORTS]->(a:Activity)-[:HAS_TRANSACTION]->(t:Transaction)<-[pv:PROVIDES]-(o:Organisation)
+WHERE t.type_name IN $types
+  AND ($year_from IS NULL OR t.date.year >= $year_from)
+  AND ($year_to IS NULL OR t.date.year <= $year_to)
+WITH coalesce($canon[o.ref], o.ref) AS org, coalesce($canon[rep.ref], rep.ref) AS reporter, a, t, pv
+WHERE org IN keys($slugs) AND org <> reporter
+OPTIONAL MATCH (a)-[tr:TARGETS]->(:Country {code: $country})
+WITH org, a, t, pv, tr WHERE $country IS NULL OR tr IS NOT NULL
+WITH $slugs[org] AS provider, a.publisher AS reported_by, t.currency AS currency, a, t,
+     coalesce(pv.source_ids, []) + coalesce(tr.source_ids, []) AS ev_links
+WITH provider, reported_by, currency,""" + MONEY_AGG + """
+RETURN provider, reported_by, currency, amount, adjustments, net, n_transactions, n_adjustments,
+       size(acts) AS n_activities, acts[0..$max_ids] AS activity_ids, ev_amount, ev_adjustments, ev_net,
+       n_missing_cents
+ORDER BY reported_by, provider, currency
+LIMIT $limit
+"""
+
+
+def cross_publisher_funding(transaction_type=FUNDING_TRANSACTION_TYPE, country=None, year_from=None, year_to=None):
+    """Money one publisher reports receiving from ANOTHER publisher in this graph.
+
+    This is the money that can be counted twice when figures are added across
+    publishers: once in the provider's own Incoming Funds from its donors, and
+    again in the receiving publisher's Incoming Funds. Nothing is removed from
+    any other tool; this only measures the overlap so a caller can state it or
+    subtract it.
+
+    Args:
+        transaction_type: one IATI transaction type name or code (default "Incoming Funds").
+        country: optional hotspot country filter on the activities.
+        year_from, year_to: ints on the transaction date (inclusive calendar years).
+    Returns: one row per provider publisher, reporting publisher and currency:
+        provider, reported_by (slugs), currency, amount, adjustments, net,
+        n_transactions, n_adjustments, n_activities, activity_ids,
+        reported_by_amount (all of the reporting publisher's positive money of
+        this type and currency under the same filters), share_of_amount
+        (amount / reported_by_amount), evidence_amount, evidence_adjustments,
+        evidence_net.
+    Example: cross_publisher_funding(country="South Sudan")
+    """
+    raw = {"transaction_type": transaction_type, "country": country, "year_from": year_from, "year_to": year_to}
+    types, err = _types(transaction_type)
+    if err:
+        return _error(err, raw)
+    if len(types) != 1:
+        return _error("give exactly one transaction type; amounts of different types must not be added", raw)
+    code, err = _country(country)
+    if err:
+        return _error(err[0], raw, err[1])
+    year_from, err = _year(year_from, "year_from")
+    if err:
+        return _error(err, raw)
+    year_to, err = _year(year_to, "year_to")
+    if err:
+        return _error(err, raw)
+    params = {"types": types, "country": code, "year_from": year_from, "year_to": year_to, "canon": CANON,
+              "slugs": _publisher_slugs(), "limit": MAX_LIMIT, "max_ids": MAX_IDS_PER_ROW}
+    note = _note(["Amounts are summed per currency with no conversion; `amount` counts positive transactions only.",
+                  "A provider is matched to a publisher by its organisation ref and the curated SAME_AS table in "
+                  "entities.py. Whether a given row is the same money the provider itself reported cannot be "
+                  "checked: WFP's rows do not name a receiver."])
+    out = _money(_run(CROSS_PUBLISHER_CYPHER, params, note,
+                      f"No {types[0]} transaction names another publisher as provider."),
+                 _searched("rel_transaction_edges.csv", publisher=True, country=code))
+    for r in out["rows"]:
+        total = transaction_totals(types[0], publisher=r["reported_by"], currency=r["currency"], country=code,
+                                   year_from=year_from, year_to=year_to)
+        if total["status"] != "ok":
+            return _error(f"could not total {r['reported_by']} {r['currency']}: {total['coverage_note']}", raw)
+        r["reported_by_amount"] = total["rows"][0]["amount"]
+        r["share_of_amount"] = r["amount"] / r["reported_by_amount"] if r["reported_by_amount"] else None
+    return out
+
+
+TOOLS = {f.__name__: f for f in (activities, shared_partners, top_funders, funding_over_time, transaction_totals,
+                                 cross_publisher_funding)}

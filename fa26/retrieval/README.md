@@ -84,7 +84,7 @@ transaction_totals("Incoming Funds", publisher="WFP", currency="USD", year_from=
 resolve_entity("UK government", "organisation")
 ```
 
-### Return format (all five tools)
+### Return format (all tools)
 
 ```python
 {
@@ -192,6 +192,16 @@ commitment as an identical expenditure. Undated transactions count unless a
 year filter is given. Answers "net WFP incoming funds in USD in 2020",
 "positive / negative total", "net expenditure by currency".
 Columns: `publisher, currency, amount, adjustments, net, n_transactions, n_adjustments, n_activities, activity_ids`, plus the evidence lists.
+
+### `cross_publisher_funding(transaction_type="Incoming Funds", country=None, year_from=None, year_to=None)`
+
+Money one publisher reports receiving from **another** publisher in the graph
+(WFP as provider of Oxfam GB's Incoming Funds). This is the money that can be
+counted twice when figures are added across publishers. It only measures the
+overlap; no other tool's totals change. See `funding_definition.md`.
+Columns: `provider, reported_by, currency, amount, adjustments, net, n_transactions, n_adjustments, n_activities, activity_ids, reported_by_amount, share_of_amount`, plus the evidence lists.
+`top_funders` rows whose funder is itself a publisher carry `funder_publisher`
+and a `note` for the same reason.
 
 ### `resolve_entity(text, kind)`
 
