@@ -97,6 +97,7 @@ eu avait avaient
 """.split())
 # domain nouns and verbs that never narrow the question (the snapshot is a set of hunger-related activities)
 GENERIC = set("""
+still currently now already yet
 project projects programme programmes program programs activity activities organisation organisations organization
 organizations org orgs publisher publishers data dataset snapshot record records recorded report reports reported
 reporting entry entries row rows item items total number count amount amounts sum value values money funding funds fund
@@ -166,8 +167,9 @@ def _es_forms(stems):   # Spanish participles: -o, -a, -os, -as
 
 STATUS_WORDS = {  # IATI ActivityStatus codelist (schema: '2' implementation, '3' finalisation = completed)
     "1": ["pipeline", "identification"],
-    "2": ["implementation", "ongoing", "on going", "in progress", "en cours", "en curso", "en ejecucion"],
-    "3": ["completed", "complete", "finalisation", "finalization", "finalised", "finalized"]
+    "2": ["implementation", "ongoing", "on going", "in progress", "being implemented", "under implementation",
+          "still running", "currently running", "still active", "currently active", "en cours", "en curso", "en ejecucion"],
+    "3": ["completed", "complete", "finished", "finalisation", "finalization", "finalised", "finalized"]
          + _fr_forms(["termine", "acheve", "finalise"]) + _es_forms(["completad", "terminad", "finalizad"]),
     "4": ["closed"] + _fr_forms(["cloture", "ferme"]) + _es_forms(["cerrad"]),
     "5": ["cancelled", "canceled"] + _fr_forms(["annule"]) + _es_forms(["cancelad", "anulad"]),
@@ -500,6 +502,7 @@ def frame(text: str, prior_texts=None) -> dict:
     """Q1. text = the user's own latest words; prior_texts = the user's earlier turns. An elliptical latest turn
     (no intent of its own, e.g. 'and in Somalia?') inherits the intent and the topic of the earlier user turns."""
     fr = _frame_one(text)
+    fr["_text"] = text
     fr["inherited"] = {}
     # only a turn with content of its own (a structured span or a topic word) leans on earlier turns
     has_content = bool(fr["topic"] or fr["_spans"])
@@ -620,6 +623,31 @@ def topic_clarify(topic: str, fr: dict, hits=None) -> dict:
 
 
 PERIOD_REASON = "PERIOD_REQUIRED"
+MEASURE_REASON = "funding_scope"
+_MONEY_VERB = re.compile(r"\b(how much|give|gave|given|giving|contribute[sd]?|contribution[s]?|provide[sd]?|donate[sd]?|donation[s]?|"
+                         r"fund|funds|funded|funding|spend|spent|spending|pay|paid|receive[sd]?|received|got|get|"
+                         r"combien|donne|donnee?s?|verse|finance|cuanto|dio|aporto)\b")
+
+
+def _group_alias(text: str):
+    """The resolver alias group (tools/resolver.py ALIAS_GROUPS) an organisation mention names exactly, e.g. 'UK' ->
+    UK_GOV, 'USAID' -> US_GOV; None when the mention is not a known alias (then the planner decides, e.g. 'UN')."""
+    from tools.resolver import ALIAS_GROUPS
+    t = norm(text)
+    t = re.sub(r"^(the|le|la|les|el|los) ", "", t)
+    for g, (aliases, _rx) in ALIAS_GROUPS.items():
+        if t in aliases and not g.startswith(("WFP", "OXFAM")):      # publishers are publisher spans, handled elsewhere
+            return g
+    return None
+
+
+def measure_clarify(fr: dict, span: dict) -> dict:
+    """Q3: 'How much did the UK give?': one resolvable organisation, a money question, and no transaction measure. The
+    options are the fixed funding_scope buttons of the web layer (expenditure / disbursements / commitments / incoming
+    funds); none is offered here."""
+    return {"reasons": [MEASURE_REASON], "options": [],
+            "explanation": (f"'{span['text']}' names an organisation, but the question does not say which money measure "
+                            f"to total: expenditure, disbursements, commitments or incoming funds. Which do you mean?")}
 
 
 def period_clarify(fr: dict) -> dict:
@@ -649,6 +677,13 @@ def gate(fr: dict):
     if not fr["topic"]:
         if fr.get("vague_period") and not kinds & {"year", "date"}:
             return period_clarify(fr), f"Q3: aggregate with a vague period {fr['vague_period']} -> clarify {PERIOD_REASON}"
+        orgs = [s for s in fr["_spans"] if s["kind"] == "organisation"]
+        if (len(orgs) == 1 and not kinds - {"organisation", "country", "year", "date", "currency"}
+                and fr.get("money_word") and _MONEY_VERB.search(norm(fr.get("_text") or ""))
+                and not _AGG_STRONG.search(re.sub(r"\bhow much\b", " ", norm(fr.get("_text") or "")))
+                and _group_alias(orgs[0]["text"]) and not fr.get("names") and not fr.get("residual_terms")):
+            return measure_clarify(fr, orgs[0]), (f"Q3: money question about organisation {orgs[0]['text']!r} "
+                                                  f"({_group_alias(orgs[0]['text'])}) with no transaction measure -> clarify {MEASURE_REASON}")
         return None, None
     note = f"Q3: aggregate over topic {fr['topic']!r}" + (" (inherited from an earlier turn)" if fr.get("inherited", {}).get("topic") else "")
     return topic_clarify(fr["topic"], fr, kb_hits(fr["topic"], fr)), note + " -> clarify topic_scope"
@@ -1022,6 +1057,35 @@ def render_plan(tool, args) -> str | None:
         return None
 
 
+KB_UNBINDABLE = {"status", "year", "date", "currency", "transaction_type", "role", "sector", "sdg", "attribute", "code_value"}
+KB_NEVER = {"status", "year", "date", "currency", "transaction_type", "role"}
+_KIND_WORD = {"status": "status", "year": "year", "date": "date", "currency": "currency", "transaction_type": "transaction type",
+              "role": "participation role", "sector": "sector", "sdg": "SDG", "attribute": "field", "code_value": "code"}
+
+
+def filter_clarify(fr: dict, unbound: list) -> dict:
+    """A keyword list (kb_search) was planned for a question that also states a structured filter the keyword search
+    has no parameter for (status, year, currency ...). The filter is never dropped silently: ask which the user wants,
+    the keyword list without the filter or the structured count with it (topic words left out)."""
+    topic = fr.get("topic") or " ".join(fr.get("residual_terms") or []) or "the keyword"
+    c, p = _kb_filters(fr)
+    where = f" in {HOTSPOTS.get(c, {}).get('name', c)}" if c else ""
+    pub = f"{PUBLISHER_NAMES.get(p, p)} " if p else ""
+    what = ", ".join(f"'{s['text']}' ({_KIND_WORD.get(s['kind'], s['kind'])})" for s in unbound)
+    options = [_clean(f"List {pub}activities that mention {topic}{where}")]
+    sts = [s for s in unbound if s["kind"] == "status"]
+    if sts:
+        names = {"1": "pipeline", "2": "implementation", "3": "finalisation", "4": "closed", "5": "cancelled", "6": "suspended"}
+        options.append(_clean(f"Count {pub}activities{where} with status {names.get(sts[0]['value'], sts[0]['text'])}"))
+    yrs = [s for s in unbound if s["kind"] == "year"]
+    if yrs and not sts:
+        options.append(_clean(f"Count {pub}activities{where} that started in {yrs[0]['value']}"))
+    expl = (f"Keyword search over activity text can find '{topic}', but it cannot filter by {what}; only counts and "
+            f"lists over structured fields can. Would you like the keyword list without that filter, or the structured "
+            f"count with it (which cannot see '{topic}')?")
+    return {"reasons": [GATE_REASON], "explanation": expl, "options": options}
+
+
 def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
     """Q4 on an answer plan. -> {"action": None|"retry"|"clarify"|"topic_clarify", "error", "clarify", "notes"}."""
     res = {"action": None, "error": None, "clarify": None, "notes": []}
@@ -1058,6 +1122,25 @@ def check_plan(fr: dict, tool, args, cypher="", retried=False) -> dict:
         res["notes"].append(f"Q4: aggregate with topic/names {topic!r} answered by {tool} binding none of them -> clarify topic_scope")
         return res
     unbound = [s for s in fr["_spans"] if not is_bound(s, view)]
+    if tool == "kb_search":
+        # the keyword search reads sector and organisation names as text: a span whose words are in the query is
+        # searched for ("food assistance for assets" names the sector 'Food assistance' and is one topic phrase)
+        q = norm(str((args or {}).get("query") or ""))
+        unbound = [s for s in unbound if not (q and _wb(norm(s["text"]), q))]
+    if tool == "kb_search" and unbound and all(s["kind"] in KB_UNBINDABLE for s in unbound):
+        # a sector / SDG / attribute / code mention can still be put into the query words (one retry says so); a
+        # status, year, date, currency, transaction type or role never can: ask at once
+        if retried or all(s["kind"] in KB_NEVER for s in unbound):
+            res.update(action="topic_clarify", clarify=filter_clarify(fr, unbound))
+            res["notes"].append("Q4: kb_search cannot apply " + ", ".join(f"'{s['text']}' ({s['kind']})" for s in unbound)
+                                + " -> clarify topic_scope (list without the filter, or the structured count)")
+            return res
+        desc = ", ".join(f"'{s['text']}' ({s['kind'].replace('_', ' ')})" for s in unbound)
+        res.update(action="retry", error=(f"The question states {desc}, which kb_search cannot filter on. Put those words "
+                                          f"in the query (the keyword search reads sector and organisation names), use a "
+                                          f"structured tool, or clarify."))
+        res["notes"].append(f"Q4: kb_search leaves {desc} out of the query -> retry")
+        return res
     for s in unbound:
         if s["kind"] == "publisher_ambiguous":
             res.update(action="clarify", clarify={"reasons": ["organisation_scope"], "explanation": g1spans.AMBIGUOUS_PUBLISHER[2],
