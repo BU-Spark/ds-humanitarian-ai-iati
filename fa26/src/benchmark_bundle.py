@@ -1,8 +1,15 @@
 """Public-input adapter for notebooks 05/06. Never imports evaluator definitions."""
 import copy
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
+
+_V = Path(__file__).resolve().parents[1] / 'benchmark' / 'v2' / 'version.py'   # the id alone, not the evaluator catalog
+_spec = importlib.util.spec_from_file_location('benchmark_version', _V)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+BENCHMARK_ID = _mod.BENCHMARK_ID
 
 
 def load_bundle(path, snapshot_id):
@@ -22,7 +29,9 @@ def load_bundle(path, snapshot_id):
             raise ValueError('Invalid snapshot filename')
         if hashlib.sha256((root/'snapshot'/name).read_bytes()).hexdigest() != record['sha256']:
             raise ValueError('Bundle data hash mismatch')
-    if template.get('benchmark_id') != 'iati-v2-100-2026-10-29':
+    if 'dataset' in manifest:                       # the scope block holds per-publisher counts: an answer hint
+        raise ValueError('Bundle manifest carries the dataset scope block (export it with export_inputs.py)')
+    if template.get('benchmark_id') != BENCHMARK_ID:
         raise ValueError('Unsupported benchmark version')
     if template.get('split') not in ('regression','development','heldout','all'):
         raise ValueError('Invalid split')

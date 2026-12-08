@@ -5,7 +5,7 @@ validation and run instructions. This work belongs to Deniz on `denizbranch`.
 
 ## What changed
 
-V2 keeps Q01–Q20 as regression questions on the unchanged 22-CSV snapshot. It adds
+V2 keeps Q01–Q20 as regression questions on the pinned 22-CSV dataset (`../snapshot/`, re-pinned as version 3 on 2026-12-02, benchmark id `iati-v3-100-2026-12-02`; answers follow the pinned data, questions and splits are unchanged). It adds
 80 questions: 20 direct, 20 two-step, 15 organisation/ambiguity, 15 financial and
 10 limitations questions. IDs V2Q001–V2Q080 are stable within this version.
 

@@ -29,7 +29,9 @@ from neo4j import GraphDatabase, unit_of_work
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DEFAULT_GRAPH_DIR = ROOT / "data" / "graph"
+# the pinned dataset (src/dataset.py), the data the site serves; the pipeline output fa26/data/graph is a candidate and
+# is loaded only with --unpinned (review D1)
+DEFAULT_GRAPH_DIR = ROOT / "benchmark" / "snapshot"
 BATCH = 2000
 TX_TIMEOUT_S = 120
 
@@ -154,11 +156,23 @@ def main():
     ap.add_argument("--reset", action="store_true", help="wipe the database first")
     ap.add_argument("--force", action="store_true", help="allow --reset on a DB this loader did not fill")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--unpinned", action="store_true",
+                    help="allow a directory without a verified manifest.json (no snapshot id is recorded)")
     args = ap.parse_args()
 
     sys.path.insert(0, str(HERE))
     schema = importlib.import_module(args.schema)
     graph_dir = Path(args.graph_dir)
+    sid = None
+    sys.path.insert(0, str(ROOT / "src"))
+    import dataset
+    try:
+        sid = dataset.verify(graph_dir)["snapshot_id"]        # hashes checked: a tampered copy is never stamped (D3)
+    except FileNotFoundError:
+        if not args.unpinned:
+            sys.exit(f"{graph_dir} has no manifest.json; pin it first (scripts/build_dataset.py pin) or pass --unpinned")
+    except ValueError as e:
+        sys.exit(f"{graph_dir} does not match its manifest: {e}")
     anomalies = Counter()
     t0 = time.time()
 
@@ -191,6 +205,9 @@ def main():
         for cy in schema.CONSTRAINTS + schema.INDEXES:
             s.run(cy).consume()
         print(f"created {len(schema.CONSTRAINTS)} constraints, {len(schema.INDEXES)} indexes")
+        # two-phase LoadMeta: "loading" first, so a load that stops half way is never taken for a complete one (D1)
+        s.run("MERGE (m:LoadMeta {name: 'retrieval-loader'}) SET m.status = 'loading', m.snapshot_id = null, "
+              "m.source = $src, m.started_at = datetime()", src=str(graph_dir)).consume()
 
         for fname, cy, rows in node_batches:
             t = time.time(); run_batched(s, cy, rows)
@@ -220,7 +237,11 @@ def main():
               f"{time.time() - t0:.0f}s; counts {'OK' if ok else 'HAVE UNEXPLAINED MISMATCHES'}")
 
         # ---- semantic spot check: Cypher vs CSV for one country
-        country = "SO"
+        per_c = {}                                           # the country with the most activities in this dataset
+        for r in read_rows(graph_dir, schema, "nodes_activities.csv"):
+            for c in (r["hotspot_countries"] or []):
+                per_c[c] = per_c.get(c, 0) + 1
+        country = max(per_c, key=per_c.get) if per_c else "SO"
         db_top = [(r["org_ref"], r["total"], r["n"]) for r in s.run(schema.SPOT_CHECK_CYPHER, country=country)]
         acts = {r["iati_identifier"] for r in read_rows(graph_dir, schema, "nodes_activities.csv")
                 if country in (r["hotspot_countries"] or [])}
@@ -234,9 +255,15 @@ def main():
         print(f"\nspot check: top USD incoming-funds providers into {country}")
         print(f"  cypher: {db_top}\n  csv:    {csv_top}\n  {'MATCH' if db_top == csv_top else 'DIFFER'}")
 
+        # the dataset's identity (verified above) is recorded only when every count matched: the engine compares it
+        status = "ok" if ok else "counts_mismatch"
         s.run("MERGE (m:LoadMeta {name: 'retrieval-loader'}) SET m.schema = $schema, m.loaded_at = datetime(), "
-              "m.source = $src, m.node_count = $n, m.rel_count = $r",
-              schema=schema.NAME, src=str(graph_dir), n=sum(nodes.values()), r=sum(rels.values())).consume()
+              "m.source = $src, m.node_count = $n, m.rel_count = $r, m.snapshot_id = $sid, m.status = $status",
+              schema=schema.NAME, src=str(graph_dir), n=sum(nodes.values()), r=sum(rels.values()),
+              sid=sid if ok else None, status=status).consume()
+        print(f"LoadMeta.snapshot_id = {sid if ok else None} (status {status})")
+        if not ok:
+            sys.exit("counts have unexplained mismatches: the load is not recorded as this dataset")
 
 
 if __name__ == "__main__":

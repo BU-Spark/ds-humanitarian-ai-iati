@@ -100,6 +100,22 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(r["rows"][0]["evidence"], ["nodes_activities.csv:row:1", "nodes_activities.csv:row:2"])  # unknown id dropped
         self.assertIn("first 20 activities", r["coverage"])
 
+    def test_evidence_returned_by_the_tool_is_used_as_is(self):
+        act_ev = ["nodes_activities.csv:row:7", "rel_targets_country.csv:row:9"]
+        org_ev = ["nodes_activities.csv:row:1", "nodes_transactions.csv:row:4", "rel_participates.csv:row:3",
+                  "rel_transaction_edges.csv:row:8"]
+        impl = {**FAKE,
+                "activities": lambda **kw: ok([{"iati_identifier": "GB-CHC-202918-A1", "publisher": "oxfamgb", "evidence": act_ev}]),
+                "shared_partners": lambda **kw: ok([{"organisation_id": "XM-DAC-41122", "n_activities": 49,
+                                                     "activity_ids": ["GB-CHC-202918-A1"], "evidence": org_ev}])}
+        r = run_retrieval("rt_activities", {"country": "Yemen"}, impl=impl, index=INDEX)
+        # the activity's own row comes from the pinned index (row 1), never from a graph row id that differs (D2)
+        self.assertEqual(r["rows"][0]["evidence"], ["nodes_activities.csv:row:1", "rel_targets_country.csv:row:9"])
+        self.assertNotIn("evidence", r["raw"]["rows"][0])
+        r = run_retrieval("rt_shared_partners", {"publishers": ["Oxfam GB", "WFP"]}, impl=impl, index=INDEX)
+        self.assertEqual(r["rows"][0]["evidence"], org_ev)
+        self.assertNotIn("first 20 activities", r["coverage"])
+
     def test_measure_selects_value_and_evidence(self):
         a = run_retrieval("rt_top_funders", {"country": "Somalia"}, impl=FAKE, index=INDEX)["rows"][0]
         self.assertEqual((a["key"], a["value"], a["evidence"]),

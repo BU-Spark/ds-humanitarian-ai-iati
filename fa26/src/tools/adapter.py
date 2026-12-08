@@ -15,10 +15,11 @@ Money tools take a ``measure`` argument: ``amount`` (positive transactions only,
 figure since 2026-10-23), ``adjustments`` (negative transactions) or ``net`` (amount + adjustments).
 Exactly one measure becomes the fact value; its ``evidence_<measure>`` list becomes the evidence.
 
-Evidence for ``activities`` and ``shared_partners`` is reconstructed from the pinned snapshot
-(iati_identifier -> ``nodes_activities.csv:row:<n>``) because those rows carry identifiers, not row ids.
-``shared_partners`` returns at most 20 activity ids per organisation (retrieval MAX_IDS_PER_ROW), so its
-evidence can be incomplete; the result says so in ``coverage``.
+Evidence for ``activities`` and ``shared_partners`` is the ``evidence`` list the retrieval tool returns
+on each row (complete, read from the graph's source ids). When a row has none (an older tools.py), it is
+reconstructed from the pinned snapshot (iati_identifier -> ``nodes_activities.csv:row:<n>``); for
+``shared_partners`` that fallback only covers the 20 activity ids shown per organisation (retrieval
+MAX_IDS_PER_ROW), and the result says so in ``coverage``.
 
 No Neo4j connection is made here. The retrieval callables are imported lazily on first use, or injected
 through ``impl=`` for offline tests.
@@ -27,6 +28,9 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import os
+import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -34,7 +38,7 @@ from .templates import TOOLS as TEMPLATE_TOOLS, run_tool as run_template, tool_c
 
 FA26 = Path(__file__).resolve().parents[2]
 RETRIEVAL_DIR = FA26 / "retrieval"
-SNAPSHOT_DIR = FA26 / "benchmark" / "snapshot"
+from config import SNAPSHOT_DIR  # noqa: E402  (shared with src/ask.py)
 
 MEASURES = ("amount", "adjustments", "net")
 TX_TYPES = ("Incoming Funds", "Outgoing Commitment", "Disbursement", "Expenditure")  # exact names in Alex's TRANSACTION_TYPE_NAMES
@@ -51,6 +55,33 @@ class ToolClarification(ToolError):
     def __init__(self, message, candidates):
         super().__init__(message)
         self.candidates = candidates or []
+
+
+class ToolCoverage(ToolError):
+    """The request names something outside the snapshot's coverage (a country that is not one of the 13
+    hotspots, an organisation that is not one of the three publishers or not in the graph)."""
+
+
+# the one place where tool messages are classified as out-of-coverage
+_COVERAGE_PATTERNS = [re.compile(p, re.I) for p in (
+    r"unknown hotspot country",                       # kb/search.py
+    r"is not one of the \d+ hotspot countries",       # retrieval resolve_entity (country), templates.validate_args
+    r"does not appear in this graph",                 # retrieval resolve_entity (organisation)
+    r"which is not one of\s+the three publishers",     # retrieval tools._publisher
+)]
+# kb_search / template publisher enum: coverage only when the value is not a spelling of a snapshot publisher
+_PUBLISHER_ENUM = re.compile(r"\bpublisher(?:_[ab])?=(['\"])(.*?)\1 not in \['oxfamgb'")
+_KNOWN_PUBLISHER_SPELLINGS = {"oxfamgb", "oxfamus", "wfp", "oxfam gb", "oxfam america", "oxfam great britain",
+                              "oxfam uk", "oxfam us", "oxfam usa", "world food programme", "world food program",
+                              "oxfam", "oxfam gb (great britain)"}
+
+
+def is_coverage_error(message) -> bool:
+    msg = str(message or "")
+    if any(p.search(msg) for p in _COVERAGE_PATTERNS):
+        return True
+    m = _PUBLISHER_ENUM.search(msg)
+    return bool(m) and m.group(2).strip().lower() not in _KNOWN_PUBLISHER_SPELLINGS
 
 
 # --------------------------------------------------------------------------------------- catalogue --
@@ -124,9 +155,83 @@ def retrieval_catalog() -> str:
     return "\n".join(lines)
 
 
+SCOPE_TOOL = "dataset_scope"
+SCOPE_WHAT = ("countries", "publishers", "sectors", "organisations", "years", "activities", "transactions")
+SCOPE_LINE = (f"- {SCOPE_TOOL}(what: enum={'|'.join(SCOPE_WHAT)}): what this dataset covers, read from the pinned dataset "
+              "itself: its countries (code -> name), its publishers (name -> activities), its sectors (sector key -> name), "
+              "its organisations by IATI organisation type (type -> organisations), the years its activities span "
+              "(earliest start, latest end), or its total activities or transactions (key count). Every row cites its source.")
+
+
+def run_scope(args: dict, snapshot_dir: Path = SNAPSHOT_DIR) -> dict:
+    """dataset_scope (2026-12-03): questions about the dataset itself are answered from the pinned CSVs and manifest,
+    never from a model-written query (a free_cypher country list came back with no evidence)."""
+    what = (args or {}).get("what")
+    if what not in SCOPE_WHAT:
+        raise ValueError(f"dataset_scope: what must be one of {list(SCOPE_WHAT)}")
+    import dataset
+    snapshot_dir = Path(snapshot_dir)
+    csv.field_size_limit(10_000_000)
+
+    def rows_of(name):
+        with (snapshot_dir / name).open(encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+    m = dataset.manifest(snapshot_dir)
+    rows = []
+    if what == "countries":
+        rows = [{"key": c["code"], "value": c["name"], "evidence": [f"nodes_countries.csv:row:{i}"]}
+                for i, c in enumerate(rows_of("nodes_countries.csv"), start=1)]
+    elif what == "publishers":                  # each count cites its activity rows, as count_activities does
+        acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
+        for slug, p in dataset.scope(snapshot_dir)["publishers"].items():
+            ev = [f"nodes_activities.csv:row:{i}" for i, a in acts if a["publisher"] == slug]
+            rows.append({"key": p["short"], "value": len(ev), "evidence": ev})
+    elif what == "sectors":
+        rows = [{"key": s["sector_key"], "value": s["name"] or s["sector_key"], "evidence": [f"nodes_sectors.csv:row:{i}"]}
+                for i, s in enumerate(rows_of("nodes_sectors.csv"), start=1)]
+    elif what == "organisations":               # IATI OrganisationType codelist names; an empty type is "type not given"
+        sys.path.insert(0, str(RETRIEVAL_DIR))
+        from entities import ORG_TYPES
+        by = {}
+        for i, o in enumerate(rows_of("nodes_organisations.csv"), start=1):
+            by.setdefault(ORG_TYPES.get(o.get("type") or "", "type not given") if o.get("type") else "type not given", []).append(
+                f"nodes_organisations.csv:row:{i}")
+        rows = [{"key": k, "value": len(v), "evidence": v} for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))]
+    elif what == "years":
+        acts = list(enumerate(rows_of("nodes_activities.csv"), start=1))
+        starts = [(a.get("start_actual") or a.get("start_planned"), i) for i, a in acts if a.get("start_actual") or a.get("start_planned")]
+        ends = [(a.get("end_actual") or a.get("end_planned"), i) for i, a in acts if a.get("end_actual") or a.get("end_planned")]
+        if starts:
+            d, i = min(starts)
+            rows.append({"key": "earliest_start", "value": d[:10], "evidence": [f"nodes_activities.csv:row:{i}"]})
+        if ends:
+            d, i = max(ends)
+            rows.append({"key": "latest_end", "value": d[:10], "evidence": [f"nodes_activities.csv:row:{i}"]})
+    else:
+        table = "nodes_activities.csv" if what == "activities" else "nodes_transactions.csv"
+        n = m["files"][table]["rows"]               # every counted row is cited, as the count templates do
+        rows = [{"key": "count", "value": n, "evidence": [f"{table}:row:{i}" for i in range(1, n + 1)]}]
+    return {"tool": SCOPE_TOOL, "params": {"what": what}, "cypher": "", "rows": rows, "coverage": "", "raw": {}}
+
+
 def catalog_all() -> str:
-    """Template catalogue first (deterministic Cypher), then the retrieval tools."""
-    return template_catalog() + "\n" + retrieval_catalog()
+    """Template catalogue first (deterministic Cypher), then the retrieval tools, the dataset scope tool, then KB search."""
+    base = template_catalog() + "\n" + retrieval_catalog() + "\n" + SCOPE_LINE
+    arm = os.environ.get("IATI_KB_CATALOG", "neutral")    # neutral (default): KB card last; 0: no KB card (experiments)
+    if arm == "0":
+        return base
+    if arm != "neutral":
+        raise ValueError(f"IATI_KB_CATALOG={arm!r}; use neutral (default) or 0")
+    from kb import tool as kb_tool
+    sig = kb_tool.catalog_line().split("): ", 1)[0]
+    return base + "\n" + sig + "): " + NEUTRAL_DESCRIPTION
+
+
+# The KB card keeps kb_search's signature with a neutral description: no examples, organisation names or assertive
+# wording (a one-line catalogue change flipped a benchmark answer, so the wording is fixed here).
+NEUTRAL_DESCRIPTION = ("Keyword search over activity titles and descriptions. Returns matching activities, one per row: "
+                       "key=iati_identifier, value=title. Use only for questions about the content of activities; "
+                       "not for counts or money.")
 
 
 # ----------------------------------------------------------------------------------- arg handling --
@@ -167,18 +272,18 @@ def validate_retrieval_args(name: str, args: dict) -> tuple[dict, str]:
 
 
 # -------------------------------------------------------------------------------- evidence lookup --
-_ACTIVITY_INDEX: dict[str, str] | None = None
+_ACTIVITY_INDEX: dict[str, dict[str, str]] = {}      # per resolved dataset directory (review: one global served any dir)
 
 
 def activity_index(snapshot_dir: Path = SNAPSHOT_DIR) -> dict[str, str]:
     """iati_identifier -> 'nodes_activities.csv:row:<n>' from the pinned snapshot (rows counted from 1)."""
-    global _ACTIVITY_INDEX
-    if _ACTIVITY_INDEX is None:
+    key = str(Path(snapshot_dir).resolve())
+    if key not in _ACTIVITY_INDEX:
         csv.field_size_limit(10_000_000)
-        with (snapshot_dir / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
-            _ACTIVITY_INDEX = {r["iati_identifier"]: f"nodes_activities.csv:row:{i}"
-                               for i, r in enumerate(csv.DictReader(fh), start=1)}
-    return _ACTIVITY_INDEX
+        with (Path(snapshot_dir) / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
+            _ACTIVITY_INDEX[key] = {r["iati_identifier"]: f"nodes_activities.csv:row:{i}"
+                                    for i, r in enumerate(csv.DictReader(fh), start=1)}
+    return _ACTIVITY_INDEX[key]
 
 
 # ------------------------------------------------------------------------------------ row mapping --
@@ -193,12 +298,15 @@ def rows_to_facts(name: str, result: dict, measure: str, index: dict[str, str] |
     out = []
     if name == "rt_activities":
         for r in rows:
-            out.append({"key": r["iati_identifier"], "value": r.get("publisher"),
-                        "evidence": [index[r["iati_identifier"]]] if r["iati_identifier"] in index else []})
+            ev = [e for e in (r.get("evidence") or []) if e]
+            own = index.get(r["iati_identifier"])
+            if own:   # the activity's row in the pinned CSV is the truth: a graph row id that differs is dropped (D2)
+                ev = [own] + [e for e in ev if not e.startswith("nodes_activities.csv:")]
+            out.append({"key": r["iati_identifier"], "value": r.get("publisher"), "evidence": sorted(set(ev))})
     elif name == "rt_shared_partners":
         for r in rows:
-            ev = sorted(index[a] for a in (r.get("activity_ids") or []) if a in index)
-            out.append({"key": r["organisation_id"], "value": r.get("n_activities"), "evidence": ev})
+            ev = r.get("evidence") or [index[a] for a in (r.get("activity_ids") or []) if a in index]
+            out.append({"key": r["organisation_id"], "value": r.get("n_activities"), "evidence": list(ev)})
     elif name == "rt_top_funders":
         for r in rows:
             out.append({"key": f"{r['funder_id']} [{r['currency']}]", "value": r[measure],
@@ -259,27 +367,103 @@ def run_retrieval(name: str, args: dict, impl: dict | None = None, index: dict |
     if status == "error":
         if res.get("candidates"):
             raise ToolClarification(res.get("coverage_note") or "ambiguous entity", res["candidates"])
-        raise ToolError(res.get("coverage_note") or "retrieval tool error")
+        note = res.get("coverage_note") or "retrieval tool error"
+        raise (ToolCoverage if is_coverage_error(note) else ToolError)(note)
     rows = rows_to_facts(name, res, measure, index)
     if status == "no_results":
-        if name in MONEY_TOOLS:   # benchmark convention: a zero cites the tables searched
+        if name == "rt_transaction_totals":   # a true scalar zero cites the tables searched (benchmark convention)
             rows = [{"key": "total", "value": 0, "evidence": sorted(res.get("evidence") or [])}]
+        # top funders / funding over time with no rows: no rows (an explicit no-match answer upstream), not "total 0"
     coverage = res.get("coverage_note") or ""
-    if name == "rt_shared_partners" and rows:
+    if name == "rt_shared_partners" and not all(r.get("evidence") for r in res.get("rows") or []):
         coverage = (coverage + " | evidence limited to the first 20 activities per organisation").strip(" |")
     return {"tool": name, "params": res.get("params", kwargs), "measure": measure if name in MONEY_TOOLS else None,
-            "cypher": res.get("cypher", ""), "rows": rows, "coverage": coverage, "raw": for_model(res)}
+            "cypher": res.get("cypher", ""), "rows": rows, "coverage": coverage, "raw": for_model(res),
+            # a list that filled its limit may have been cut: say so instead of presenting it as complete (E10)
+            "truncated": bool(name == "rt_activities" and kwargs.get("limit") and len(rows) >= int(kwargs["limit"]))}
 
 
 def run_any(run_cypher, name: str, args: dict, **kw) -> dict:
-    """Dispatch: retrieval tools by their 'rt_' name, otherwise a Cypher template."""
+    """Dispatch: retrieval tools by their 'rt_' name, otherwise a Cypher template. An argument error that
+    means "outside the snapshot" is re-raised as ToolCoverage (other errors pass through unchanged)."""
+    try:
+        return _run_any(run_cypher, name, args, **kw)
+    except ToolClarification:
+        raise
+    except ToolCoverage:
+        raise
+    except ValueError as e:
+        if is_coverage_error(e):
+            raise ToolCoverage(str(e)) from e
+        raise
+
+
+def _run_any(run_cypher, name: str, args: dict, **kw) -> dict:
     if name in RETRIEVAL_TOOLS:
         return run_retrieval(name, args, **kw)
     if name in TEMPLATE_TOOLS:
         return run_template(run_cypher, name, args)
+    if name == SCOPE_TOOL:
+        return run_scope(args)
+    if name == "kb_search":
+        from kb import tool as kb_tool
+        if "min_confidence" in (args or {}):
+            raise ToolError("kb_search: min_confidence is not supported (the snapshot has no confidence column)")
+        try:
+            return kb_tool.run(args, kb_path=kb_path())
+        except ValueError as e:
+            raise ToolError(str(e)) from e
     raise ToolError(f"unknown tool {name!r}")
 
 
-__all__ = ["RETRIEVAL_TOOLS", "MONEY_TOOLS", "MEASURES", "ToolError", "ToolClarification",
+# ------------------------------------------------------------------------------- kb_search guard --
+_KB_CHECKED: set[str] = set()
+
+
+def kb_path() -> Path:
+    """IATI_KB_PATH, checked once per path: kb_meta source must be SNAPSHOT_DIR and its activity
+    count must equal the rows of SNAPSHOT_DIR/nodes_activities.csv. Raises ToolError otherwise."""
+    raw = os.environ.get("IATI_KB_PATH")
+    if not raw:
+        raise ToolError("kb_search needs IATI_KB_PATH (a KB built with "
+                        "`python -m kb.build --graph-dir benchmark/snapshot --out FILE`)")
+    path = Path(raw).resolve()
+    if f"{path}|{SNAPSHOT_DIR.resolve()}" in _KB_CHECKED:     # keyed on the resolved KB and dataset (review)
+        return path
+    if not path.is_file():
+        raise ToolError(f"kb_search: IATI_KB_PATH={raw} does not exist")
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        meta = dict(db.execute("SELECT key, value FROM kb_meta"))
+    except sqlite3.Error as e:
+        raise ToolError(f"kb_search: {raw} has no readable kb_meta ({e})") from e
+    finally:
+        db.close()
+    csv.field_size_limit(10_000_000)
+    with (SNAPSHOT_DIR / "nodes_activities.csv").open(encoding="utf-8", newline="") as fh:
+        n_rows = sum(1 for _ in csv.DictReader(fh))
+    # identity first: a KB built from a pinned dataset carries its snapshot_id and must match the dataset in use;
+    # a KB without one (built from an unpinned directory) must come from this very directory
+    sid = meta.get("snapshot_id") or ""
+    if sid:
+        from dataset import read_manifest
+        try:
+            want = read_manifest(SNAPSHOT_DIR).get("snapshot_id")
+        except OSError:
+            want = None
+        if sid != want:
+            raise ToolError(f"kb_search: KB was built from snapshot {sid[:12]}, the dataset in use is "
+                            f"{(want or 'unpinned')[:12]}; rebuild the KB (scripts/build_dataset.py build)")
+    else:
+        src = meta.get("source", "")
+        if not src or Path(src).resolve() != SNAPSHOT_DIR.resolve():
+            raise ToolError(f"kb_search: KB source {src!r} is not the dataset dir {SNAPSHOT_DIR}; refusing")
+    if str(meta.get("activities")) != str(n_rows):
+        raise ToolError(f"kb_search: KB has {meta.get('activities')} activities, dataset has {n_rows}; refusing")
+    _KB_CHECKED.add(f"{path}|{SNAPSHOT_DIR.resolve()}")
+    return path
+
+
+__all__ = ["RETRIEVAL_TOOLS", "MONEY_TOOLS", "MEASURES", "ToolError", "ToolClarification", "ToolCoverage", "is_coverage_error",
            "retrieval_catalog", "catalog_all", "validate_retrieval_args", "rows_to_facts", "for_model",
            "run_retrieval", "run_any", "activity_index", "load_retrieval"]

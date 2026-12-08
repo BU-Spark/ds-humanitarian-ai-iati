@@ -25,10 +25,18 @@ SCALAR_KEYS = ("count", "total", "date")
 _FILES: set[str] | None = None
 
 
-def manifest_files(manifest: Path = FA26 / "benchmark" / "manifest.json") -> set[str]:
+_ROWS: dict[str, int] = {}
+
+
+def manifest_files(manifest: Path | None = None) -> set[str]:
     global _FILES
     if _FILES is None:
-        _FILES = set(json.loads(manifest.read_text())["files"])
+        if manifest is None:
+            from dataset import manifest_path
+            manifest = manifest_path()
+        files = json.loads(manifest.read_text())["files"]
+        _FILES = set(files)
+        _ROWS.update({k: int(v.get("rows", 0)) for k, v in files.items() if isinstance(v, dict) and "rows" in v})
     return _FILES
 
 
@@ -37,8 +45,8 @@ def valid_evidence_id(e) -> bool:
     if not isinstance(e, str):
         return False
     m = _ROW.match(e)
-    if m:
-        return m.group(1) in manifest_files() and int(m.group(2)) >= 1
+    if m:   # a row number past the end of its table cites nothing (review D2)
+        return m.group(1) in manifest_files() and 1 <= int(m.group(2)) <= _ROWS.get(m.group(1), 10 ** 9)
     return e.startswith("manifest:") and e[len("manifest:"):] in manifest_files()
 
 
@@ -82,14 +90,25 @@ def scalar_kind(question: str) -> str | None:
     return None
 
 
-def normalise_facts(facts: dict, question: str, legacy: bool = False) -> dict:
-    """Rename the key of a single-fact answer to the contract's scalar key when the question is scalar.
-    Multi-fact answers (per publisher, per currency, per year) are left alone; legacy Q01-Q20 keep
-    their original contracts."""
+# tools whose single fact IS the scalar the question asks for (a count, a total, a date). A list or group tool
+# (shared partners, top funders, activity lists, kb_search, per-publisher counts) returns one fact per item: its one
+# fact is an item's value (an activity count, a funder's amount), never the answer to "how many" (QF-16).
+SCALAR_TOOLS = {"count_activities", "count_transactions", "count_organisations", "count_locations",
+                "count_activities_by_sector", "transaction_total", "budget_total", "date_extreme",
+                "rt_transaction_totals", "free_cypher"}
+_KEY_CURRENCY = re.compile(r"\s\[[A-Z]{3}\]$")
+
+
+def normalise_facts(facts: dict, question: str, legacy: bool = False, tool: str | None = None) -> dict:
+    """Rename the key of a single-fact answer to the contract's scalar key when the question is scalar and the tool
+    returns a scalar. Multi-fact answers (per publisher, per currency, per year) are left alone; legacy Q01-Q20 keep
+    their original contracts; a key carrying a currency ('X [USD]') is never renamed (the currency would be lost)."""
     if legacy or not facts or len(facts) != 1:
         return facts
+    if tool is not None and tool not in SCALAR_TOOLS:
+        return facts
     key = next(iter(facts))
-    if key in SCALAR_KEYS or _CURRENCY.match(key):
+    if key in SCALAR_KEYS or _CURRENCY.match(key) or _KEY_CURRENCY.search(key):
         return facts
     kind = scalar_kind(question)
     return {kind: facts[key]} if kind else facts
@@ -98,6 +117,11 @@ def normalise_facts(facts: dict, question: str, legacy: bool = False) -> dict:
 # --------------------------------------------------------------------------------------------- reasons --
 V1_REASONS = ["NEEDS_DATA_MISSING", "HISTORY_UNAVAILABLE", "FUNDING_DEFINITION_REQUIRED",
               "CURRENCY_BASIS_REQUIRED", "PERIOD_REQUIRED", "RAW_XML_UNAVAILABLE"]
+
+
+# reason codes emitted only by deterministic gates, never offered to the planner (its prompt is unchanged):
+# topic_scope = an aggregate over a topic the data has no field for (tools/qframe.py, Q3/Q4).
+GATE_REASONS = ["topic_scope", "filter_unsupported", "checks_failed"]
 
 
 def invalid_reasons(reasons, vocabulary) -> list[str]:
@@ -143,4 +167,4 @@ Give EXACTLY ONE reason code per V2Q* clarify or abstain; never add the legacy u
 
 
 __all__ = ["valid_evidence_id", "clean_evidence", "evidence_error", "scalar_kind", "normalise_facts",
-           "invalid_reasons", "single_v2_reason", "SCOPE_PRIORITY", "V1_REASONS", "V2_REASON_GUIDE", "manifest_files", "SCALAR_KEYS"]
+           "invalid_reasons", "single_v2_reason", "SCOPE_PRIORITY", "V1_REASONS", "GATE_REASONS", "V2_REASON_GUIDE", "manifest_files", "SCALAR_KEYS"]

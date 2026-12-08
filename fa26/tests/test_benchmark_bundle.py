@@ -26,6 +26,16 @@ class AdapterTests(unittest.TestCase):
             q[0].pop('contract');(p/'questions.json').write_text(json.dumps(q))
             with (p/'snapshot/nodes_activities.csv').open('a') as f:f.write('tampered')
             with self.assertRaises(ValueError):load_bundle(p,snapshot)
+    def test_scope_block_and_other_benchmark_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=export(Path(tmp)/'bundle');snapshot=verify_snapshot()['snapshot_id']
+            m=json.loads((p/'manifest.json').read_text());self.assertNotIn('dataset',m)
+            m['dataset']={'activities':1};(p/'manifest.json').write_text(json.dumps(m))
+            with self.assertRaisesRegex(ValueError,'scope block'):load_bundle(p,snapshot)
+            m.pop('dataset');(p/'manifest.json').write_text(json.dumps(m))
+            t=json.loads((p/'submission_template.json').read_text());t['benchmark_id']='iati-v2-100-2026-10-29'
+            (p/'submission_template.json').write_text(json.dumps(t))
+            with self.assertRaisesRegex(ValueError,'Unsupported'):load_bundle(p,snapshot)
     def test_scorer_has_no_old_runs(self):
         b={'template':{'split':'development'}}
         cmd=score_command(sys.executable,FA26,['new.json'],'out',b)

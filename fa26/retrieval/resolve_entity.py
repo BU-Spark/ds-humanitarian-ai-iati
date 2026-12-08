@@ -211,7 +211,8 @@ def resolve_organisation(text, cat):
         extra = [r for _, _, r in process.extract(q, cat.choices, scorer=fuzz.partial_ratio, limit=25)
                  if r not in a["candidates"] and q in cat.choices[r] and r not in E.PLACEHOLDERS]
         cands += [cat.card(r, 0.6) for r in extra[:10]]
-        return {"status": "ambiguous", "candidates": cands, "note": a["note"]}
+        n_named = sum(1 for r in cat.choices if q in cat.choices[r])    # counted from the graph, not written down
+        return {"status": "ambiguous", "candidates": cands, "note": a["note"].replace("{n}", str(n_named))}
     if q in cat.aliases:
         ref = cat.aliases[q]
         if ref is None:
@@ -281,7 +282,7 @@ def resolve_country(text, cat):
                         "candidates": [{"id": c, "name": cat.countries[c]["name"], "confidence": s / 100} for c, s in scored]}
     if code is None or code not in cat.countries:
         return {"status": "no_results", "candidates": [],
-                "note": f"'{text}' is not one of the 13 hotspot countries in this graph "
+                "note": f"'{text}' is not one of the {len(cat.countries)} hotspot countries in this graph "
                         f"({', '.join(sorted(cat.countries))})"}
     c = cat.countries[code]
     conf = {"exact": 1.0, "alias": 0.98}.get(method, 0.9)

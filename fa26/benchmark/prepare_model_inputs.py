@@ -1,8 +1,10 @@
 """Export only public evaluation inputs; never include answer keys or baselines."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 
+import common
 from common import ROOT, verify_snapshot
 
 INSTRUCTIONS = """Answer questions.json using only snapshot/ and each question's calculation contract.
@@ -28,8 +30,10 @@ def prepare(destination):
     destination.mkdir(parents=True, exist_ok=False)
     (destination / 'snapshot').mkdir()
     for name in manifest['files']:
-        shutil.copyfile(ROOT / 'snapshot' / name, destination / 'snapshot' / name)
-    for name in ('manifest.json', 'questions.json', 'submission_template.json'):
+        shutil.copyfile(common.SNAPSHOT / name, destination / 'snapshot' / name)
+    public = {k: v for k, v in manifest.items() if k != 'dataset'}   # the scope block holds per-publisher counts (Q01)
+    (destination / 'manifest.json').write_text(json.dumps(public, indent=2) + '\n')
+    for name in ('questions.json', 'submission_template.json'):
         shutil.copyfile(ROOT / name, destination / name)
     (destination / 'INSTRUCTIONS.txt').write_text(INSTRUCTIONS)
     return destination

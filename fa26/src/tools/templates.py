@@ -4,9 +4,9 @@ is_hotspot, (Organisation)-[:PROVIDES]->(Transaction), node `source_id` and rela
 
 Money: totals sum the exact integer `value_cents` set by the loader and divide once by 100.0, as Alex's
 retrieval/schema.xml rule says; `value` (a float) is used only for its sign. Defaults differ from Alex's tools on
-purpose, because these templates answer Deniz's benchmark contracts, which sum signed values and include every
-provider: measure defaults to 'net' (Alex: 'amount') and top_funders does not exclude the publisher's own
-rows (Alex: exclude_self=True). Pass measure='amount' to get Alex's headline figure. Funding type: top_funders
+purpose: top_funders does not exclude the publisher's own rows (Alex: exclude_self=True). The money measure
+defaults to 'amount' (positive rows), the same headline figure as the rt_ tools (George's decision 2026-12-03; it
+was 'net' before). Questions that ask for a net or signed sum pass measure='net'. Funding type: top_funders
 defaults to type '1' (Incoming Funds, Alex's FUNDING_TRANSACTION_TYPE); the totals templates make the caller choose.
 
 Every template returns rows with exactly three columns:
@@ -30,7 +30,7 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FLAT = "reduce(acc = [], l IN collect(DISTINCT {rel}.source_ids) | acc + coalesce(l, []))"  # __FLAT_<rel>__ in templates
 # money measure (client decision 2026-10-23): amount = positive rows, adjustments = negative rows, net = both
 _IN_MEASURE = "($measure = 'net' OR ($measure = 'amount' AND t.value > 0) OR ($measure = 'adjustments' AND t.value < 0))"
-_MEASURE_PARAM = {"type": "enum", "values": ["net", "amount", "adjustments"], "required": False, "default": "net"}
+_MEASURE_PARAM = {"type": "enum", "values": ["net", "amount", "adjustments"], "required": False, "default": "amount"}
 
 TOOLS: dict[str, dict] = {
     # ---------------------------------------------------------------- activities
@@ -144,8 +144,8 @@ ORDER BY key""",
     },
     "top_funders": {
         "description": "Organisations providing the largest sum of transactions of one type to one publisher's activities, "
-                       "grouped by provider ref and currency. Default type '1' (incoming funds). measure: net (default), "
-                       "amount (positive rows only) or adjustments (negative rows only).",
+                       "grouped by provider ref and currency. Default type '1' (incoming funds). measure: amount (default, "
+                       "positive rows only), net (signed sum) or adjustments (negative rows only).",
         "params": {"publisher": {"type": "enum", "values": list(PUBLISHERS), "required": True},
                    "type_code": {"type": "enum", "values": list(TX_TYPES), "required": False, "default": "1"},
                    "currency": {"type": "enum", "values": ["USD", "GBP"], "required": False},
@@ -178,8 +178,8 @@ ORDER BY value DESC, key""",
     # ------------------------------------------------------------------ money
     "transaction_total": {
         "description": "Sum of transaction values for one publisher, one transaction type code and one currency, optionally "
-                       "restricted to dates in [date_from, date_to). Returns key 'total'. measure: net (default, signed sum), "
-                       "amount (positive transactions only) or adjustments (negative transactions only, a negative number).",
+                       "restricted to dates in [date_from, date_to). Returns key 'total'. measure: amount (default, "
+                       "positive transactions only), net (signed sum) or adjustments (negative transactions only, a negative number).",
         "params": {"publisher": {"type": "enum", "values": list(PUBLISHERS), "required": True},
                    "type_code": {"type": "enum", "values": list(TX_TYPES), "required": True},
                    "currency": {"type": "enum", "values": ["USD", "GBP"], "required": True},
@@ -194,7 +194,7 @@ RETURN 'total' AS key, coalesce(sum(t.value_cents), 0) / 100.0 AS value,
     },
     "funding_over_time": {
         "description": "Sum of transaction values per calendar year for one publisher, type code and currency. "
-                       "measure: net (default), amount (positive rows) or adjustments (negative rows).",
+                       "measure: amount (default, positive rows), net (signed sum) or adjustments (negative rows).",
         "params": {"publisher": {"type": "enum", "values": list(PUBLISHERS), "required": True},
                    "type_code": {"type": "enum", "values": list(TX_TYPES), "required": True},
                    "currency": {"type": "enum", "values": ["USD", "GBP"], "required": True},
@@ -425,6 +425,10 @@ def validate_args(name: str, args: dict) -> dict:
             v = str(v).strip()
             if "pattern" in s and not re.match(s["pattern"], v):
                 raise ValueError(f"{name}: {p}={v!r} does not match {s['pattern']}")
+            if p == "country_code":
+                from config import HOTSPOTS
+                if v not in HOTSPOTS:     # outside coverage: a coverage abstain, never a confident 0 (QF-17)
+                    raise ValueError(f"{name}: country_code {v!r} is not one of the {len(HOTSPOTS)} hotspot countries")
         out[p] = v
     return out
 

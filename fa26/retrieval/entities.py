@@ -147,7 +147,7 @@ ALIASES = {
 # phrases that legitimately mean several organisations
 AMBIGUOUS = {
     "oxfam": {"candidates": ["GB-CHC-202918", "US-EIN-23-7069110", "NL-KVK-27108436"],
-              "note": "Oxfam has 19 affiliates in the graph; the two IATI publishers are Oxfam GB and Oxfam America"},
+              "note": "{n} organisations named Oxfam in the graph; the IATI publishers among them are Oxfam GB and Oxfam America"},
     "save the children": {"candidates": ["name:Save the Children International", "name:Save the Children (UK)"],
                           "note": "two distinct Save the Children entities are published"},
     "acf": {"candidates": ["name:Action Against Hunger (ACF)", "name:ACF Spain"],

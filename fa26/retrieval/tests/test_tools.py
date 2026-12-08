@@ -8,7 +8,8 @@ so the suite runs on the summer graph and on the cleaned one."""
 import pytest
 
 import entities as E
-from tools import activities, shared_partners, top_funders, funding_over_time, transaction_totals, for_model, PUBLISHER_LABELS
+from tools import (activities, shared_partners, top_funders, funding_over_time, transaction_totals,
+                   cross_publisher_funding, for_model, PUBLISHER_LABELS)
 
 pytestmark = pytest.mark.usefixtures("graph_db")
 CANON = {v: c for c, vs in E.SAME_AS.items() for v in vs}
@@ -75,6 +76,19 @@ def test_activities_match_type(csv):
         r = activities(match_type=mt, limit=500)
         assert len(r["rows"]) == (act.match_basis == mt).sum()
     assert activities(match_type="fuzzy")["status"] == "error"
+
+
+def test_activities_cite_their_source_rows(csv):
+    act, tc = csv["act"], csv["tc"]
+    act_row = act.set_index("iati_identifier").source_id
+    r = activities(limit=500)                                   # no country: the activity row only
+    assert r["rows"] and all(x["evidence"] == [act_row[x["iati_identifier"]]] for x in r["rows"])
+    link = tc[tc.country_code == "YE"].groupby("iati_identifier").source_id.apply(list)
+    r = activities(country="Yemen", limit=500)                  # country: plus the link row that matched
+    assert r["rows"]
+    for x in r["rows"]:
+        assert sorted(x["evidence"]) == sorted([act_row[x["iati_identifier"]], *link[x["iati_identifier"]]])
+    assert "evidence" not in for_model(r)["rows"][0]
 
 
 # ------------------------------------------------------ top_funders --
@@ -318,25 +332,101 @@ def test_money_tools_carry_evidence(csv):
     assert len([e for e in f["evidence_net"] if e.startswith("nodes_transactions.csv")]) == f["n_transactions"]
 
 
+# ------------------------------------------ cross_publisher_funding --
+def pandas_cross(csv, code=None, year_from=None):
+    """Incoming Funds whose provider is one of the publishers, other than the one reporting the activity."""
+    act, tx, txe, rep = csv["act"], csv["tx"], csv["txe"], csv["rep"]
+    reporter = rep.set_index("iati_identifier").org_ref.map(canon)
+    slug_of = {reporter[a]: p for a, p in zip(act.iati_identifier, act.publisher)}     # canonical ref -> slug
+    t = tx[tx.type == "1"]
+    if code:
+        t = t[t.iati_identifier.isin(act[act.countries.apply(lambda cc: code in cc)].iati_identifier)]
+    if year_from:
+        t = t[t.year >= year_from]
+    prov = txe[txe.edge == "PROVIDED_BY"].merge(t, on="tx_id", suffixes=("_edge", ""))
+    prov["org"] = prov.org_ref.map(canon)
+    prov = prov[prov.org.isin(slug_of) & (prov.org != prov.iati_identifier.map(reporter))]
+    prov["provider"] = prov.org.map(slug_of)
+    return prov, t
+
+
+def test_cross_publisher_funding_matches_pandas(csv):
+    prov, t = pandas_cross(csv)
+    r = cross_publisher_funding()
+    assert r["status"] == "ok"
+    exp = prov.groupby(["provider", "publisher", "currency"])
+    assert {(x["provider"], x["reported_by"], x["currency"]) for x in r["rows"]} == set(exp.groups)
+    assert ("wfp", "oxfamgb", "GBP") in exp.groups                    # the overlap the client slides name
+    for x in r["rows"]:
+        g = exp.get_group((x["provider"], x["reported_by"], x["currency"]))
+        assert x["amount"] == pytest.approx(g.value[g.value > 0].sum(), abs=0.005)
+        assert x["net"] == pytest.approx(g.value.sum(), abs=0.005)
+        assert x["n_transactions"] == len(g)
+        whole = t[(t.publisher == x["reported_by"]) & (t.currency == x["currency"])].value
+        assert x["reported_by_amount"] == pytest.approx(whole[whole > 0].sum(), abs=0.005)
+        assert x["share_of_amount"] == pytest.approx(x["amount"] / x["reported_by_amount"])
+        assert 0 < x["share_of_amount"] <= 1
+        assert set(g.source_id) | set(g.source_id_edge) <= set(x["evidence_net"])
+        assert len([e for e in x["evidence_net"] if e.startswith("nodes_transactions.csv")]) == len(g)
+
+
+def test_cross_publisher_funding_filters_and_errors(csv):
+    prov, t = pandas_cross(csv, code="SS", year_from=2020)
+    r = cross_publisher_funding(country="South Sudan", year_from=2020)
+    got = {(x["provider"], x["reported_by"], x["currency"]): x["amount"] for x in r["rows"]}
+    exp = prov[prov.value > 0].groupby(["provider", "publisher", "currency"]).value.sum()
+    assert got == pytest.approx(exp.to_dict(), abs=0.005) and got
+    for x in r["rows"]:                                              # the denominator takes the same filters
+        whole = t[(t.publisher == x["reported_by"]) & (t.currency == x["currency"])].value
+        assert x["reported_by_amount"] == pytest.approx(whole[whole > 0].sum(), abs=0.005)
+    assert all(any(e.startswith("rel_targets_country.csv") for e in x["evidence_amount"]) for x in r["rows"])
+    assert cross_publisher_funding(("Incoming Funds", "Expenditure"))["status"] == "error"
+    assert cross_publisher_funding(country="Kenya")["status"] == "error"
+    empty = cross_publisher_funding(year_from=1990, year_to=1990)
+    assert empty["status"] == "no_results" and empty["evidence"]
+
+
+def test_funder_that_is_a_publisher_is_flagged(csv):
+    publisher_refs = set(csv["rep"].org_ref.map(canon))
+    rows = top_funders("South Sudan", publisher="Oxfam GB", limit=50)["rows"]
+    wfp = next(x for x in rows if x["funder_id"] == "XM-DAC-41140")
+    assert wfp["funder_publisher"] == "wfp" and "do not add" in wfp["note"]
+    assert {x["funder_id"] for x in rows if "funder_publisher" in x} == {x["funder_id"] for x in rows} & publisher_refs
+    both = top_funders("South Sudan", publisher="Oxfam GB", exclude_self=False, limit=50)["rows"]
+    own = [x for x in both if x.get("funder_publisher") == "oxfamgb"]    # a publisher paying itself: flag, no note
+    assert own and all("note" not in x for x in own)
+    assert "do not add" in next(x for x in both if x["funder_id"] == "XM-DAC-41140")["note"]   # WFP keeps its note
+    assert "count it twice" in transaction_totals()["coverage_note"]
+    assert "count it twice" not in transaction_totals(publisher="WFP")["coverage_note"]
+    assert "count it twice" not in transaction_totals("Expenditure")["coverage_note"]
+
+
 # -------------------------------------------------- shared_partners --
 def pandas_shared(csv, slugs, code=None):
-    act, part, txe, tx, rep = csv["act"], csv["part"], csv["txe"], csv["tx"], csv["rep"]
+    act, part, txe, tx, rep, tc = csv["act"], csv["part"], csv["txe"], csv["tx"], csv["rep"], csv["tc"]
     pub = act.set_index("iati_identifier").publisher
-    links = part[["org_ref", "iati_identifier"]].copy()
-    te = txe.merge(tx[["tx_id", "iati_identifier"]], on="tx_id")[["org_ref", "iati_identifier"]]
+    act_row = act.set_index("iati_identifier").source_id
+    # each link with the CSV rows that state it: the participation row, or the edge row plus its transaction row
+    links = part[["org_ref", "iati_identifier"]].assign(ev=[[s] for s in part.source_id])
+    te = txe.merge(tx[["tx_id", "iati_identifier", "source_id"]], on="tx_id", suffixes=("", "_tx"))
+    te = te[["org_ref", "iati_identifier"]].assign(ev=[[e, t] for e, t in zip(te.source_id, te.source_id_tx)])
     links = __import__("pandas").concat([links, te])
     links["publisher"] = links.iati_identifier.map(pub)
     links = links[links.publisher.isin(slugs)]
+    country_rows = {}
     if code:
         keep = set(act[act.countries.apply(lambda cc: code in cc)].iati_identifier)
         links = links[links.iati_identifier.isin(keep)]
+        country_rows = tc[tc.country_code == code].groupby("iati_identifier").source_id.apply(list).to_dict()
+    links["ev"] = [ev + [act_row[i]] + country_rows.get(i, []) for ev, i in zip(links.ev, links.iati_identifier)]
     links["org"] = links.org_ref.map(canon)
     excl = set(E.PLACEHOLDERS)
     for s in slugs:
         ref = rep[rep.iati_identifier.isin(act[act.publisher == s].iati_identifier)].org_ref.iloc[0]
         excl |= {ref, *E.SAME_AS.get(ref, [])}
     links = links[~links.org.isin(excl) & ~links.org_ref.isin(excl)]
-    g = links.groupby("org").agg(pubs=("publisher", lambda s: set(s)), n=("iati_identifier", "nunique"))
+    g = links.groupby("org").agg(pubs=("publisher", lambda s: set(s)), n=("iati_identifier", "nunique"),
+                                 ev=("ev", lambda s: sorted({x for ids in s for x in ids})))
     return g[g.pubs.apply(len) == len(slugs)]
 
 
@@ -355,6 +445,18 @@ def test_shared_partners_with_country(csv):
     exp = pandas_shared(csv, ["oxfamgb", "wfp"], "SS")
     r = shared_partners(["Oxfam GB", "WFP"], country="South Sudan", limit=500)
     assert {x["organisation_id"] for x in r["rows"]} == set(exp.index)
+    assert {x["organisation_id"]: x["evidence"] for x in r["rows"]} == exp.ev.to_dict()
+    assert all(any(e.startswith("rel_targets_country.csv") for e in x["evidence"]) for x in r["rows"])
+
+
+def test_shared_partners_evidence_is_complete(csv):
+    exp = pandas_shared(csv, ["oxfamgb", "wfp"])
+    r = shared_partners(["Oxfam GB", "WFP"], limit=500)
+    assert {x["organisation_id"]: x["evidence"] for x in r["rows"]} == exp.ev.to_dict()
+    big = max(r["rows"], key=lambda x: x["n_activities"])       # more activities than activity_ids shows
+    assert big["n_activities"] > len(big["activity_ids"]) == 20
+    assert len([e for e in big["evidence"] if e.startswith("nodes_activities.csv")]) == big["n_activities"]
+    assert "evidence" not in for_model(r)["rows"][0]
 
 
 def test_shared_partners_oxfam_america_has_none():

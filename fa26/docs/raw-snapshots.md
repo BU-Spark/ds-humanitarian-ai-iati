@@ -126,10 +126,17 @@ Tests cover reuse, changed bytes, bad/empty XML, DTDs, missing publishers,
 duplicate entries, timeouts, corruption, size limits, concurrent captures,
 export failures, restore and compatibility with the existing hunger parser.
 
+## Scheduled use
+
+The scheduled refresh (`src/live_updates.py`) now captures into this same
+store, then builds the graph from the snapshot in a staging folder and
+promotes it only after validation. That covers the "staging directory for
+cleaned outputs" and "scheduled refreshes" steps that were listed here as
+the next increment. See [refresh.md](refresh.md). Manual captures still work
+but advance `latest.json` too; the scheduler tracks its own run ids, so a
+manual capture does not confuse it.
+
 ## Next increment
 
-After team review, connect verified snapshots to a staging directory for cleaned
-outputs and validate those outputs before promoting a complete pipeline run.
-Only then add scheduled refreshes and database publication. Activity-level
-change reports can follow once matching rules are agreed. Start with these
-three publishers, not the optional whole-IATI archive.
+Database publication (Neo4j/AuraDB) from a promoted build, activity-level
+change reports between snapshots, and a retention policy for old objects.

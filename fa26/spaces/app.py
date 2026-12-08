@@ -47,6 +47,8 @@ HOTSPOT_NAMES = {
     "CD": "DR Congo", "HT": "Haiti", "LB": "Lebanon",
     "MG": "Madagascar", "MM": "Myanmar", "ML": "Mali",
 }
+if (DATA / "nodes_countries.csv").exists():          # the data's own country list wins over the names above
+    HOTSPOT_NAMES = dict(pd.read_csv(DATA / "nodes_countries.csv", dtype=str)[["code", "name"]].values)
 PUB_LABELS = {"oxfamgb": "Oxfam GB", "oxfamus": "Oxfam America", "wfp": "WFP"}
 
 COLORS = {"Activity": "#7c5cbf", "Organisation": "#2a9d8f",

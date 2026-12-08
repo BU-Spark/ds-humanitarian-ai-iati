@@ -16,7 +16,7 @@ Start with [QUESTIONS.md](QUESTIONS.md) and [ANSWER_KEY.md](ANSWER_KEY.md). The 
 | `score.py` | Model-independent structured-answer scoring and comparison output |
 | `inspect_source.py` | Resolves citations to exported records, including original activity/transaction IDs |
 | `runs/` | SQL baseline and two explicitly synthetic controls; no live model results |
-| `results/` | Comparison table and question-level scores |
+| `results/` | Output folder for new comparisons (v1/v2 scores moved to `archive/v2-2026-10/`) |
 | `MEETING_NOTES.md` | Short explanation and findings to present to the team |
 
 The prototype's parser, filters, graph exports, and app were not edited. Everything runs offline with Python 3.10+ and the standard library. No API keys, pip dependencies, Neo4j instance, or model subscription are required.
@@ -33,7 +33,9 @@ python fa26/benchmark/test_benchmark.py
 python fa26/benchmark/score.py fa26/benchmark/runs/sqlite_baseline.json fa26/benchmark/runs/deliberately_wrong.json fa26/benchmark/runs/no_evidence.json
 ```
 
-`pin_snapshot.py` was run once to initialize the committed snapshot. Do not run it during normal evaluation: it intentionally refuses to overwrite the manifest. To evaluate a changed dataset, create a separately versioned benchmark with a new snapshot, recalculate all answers, and rerun all compared systems on that same version. Do not compare scores across changed snapshots as though the inputs were identical.
+The pinned dataset lives in `snapshot/` with its `manifest.json` (hashes, counts, scope; see `fa26/src/dataset.py`). It is pinned with `python fa26/scripts/build_dataset.py pin --from fa26/data/graph --version N --label "..."`, which refuses to replace a pinned dataset unless `--version` is higher: a changed dataset is a new benchmark version, never a silent edit. After a re-pin, recalculate every answer key (`reference.py`, `sql_baseline.py`, `v2/build.py`) and rerun all compared systems on the new version. Do not compare scores across versions as though the inputs were identical.
+
+Versions: v1/v2 were pinned on 2026-10-15 (505 activities, snapshot `430caabd…`, benchmark id `iati-v2-100-2026-10-29`). **v3** was pinned on 2026-12-02 to the current pipeline output (449 activities, snapshot `1ce500a6…`, benchmark id `iati-v3-100-2026-12-02`): the same 100 questions and splits, answer keys recomputed. Scores recorded before 2026-12-02 (now in `archive/v2-2026-10/`, and `exam` runs) are v2 numbers and are not comparable with v3 runs; the v3 baseline is taken fresh.
 
 Use the Python executable from your project virtual environment.
 
@@ -103,7 +105,7 @@ The scoring weights and tolerances are initial team choices, not client-approved
 
 ## Limitations
 
-The source is the summer prototype's filtered export: 505 activities and 23,423 transactions. Filtering errors, missing publishers/years, unresolved identities, and repeated participation rows are inherited. The benchmark uses distinct IDs where requested; it does not repair the dataset. It sums signed transaction values only within explicitly selected types, currencies, and periods. Country questions count activity-country relationships rather than estimating country funding. The budget question explicitly sums original committed rows and does not claim to select the currently applicable budget revision.
+The source is the pinned pipeline export described in `snapshot/manifest.json` (v3, 2026-12-02: 449 activities; v1/v2 used the summer prototype's 505 activities and 23,423 transactions). Filtering errors, missing publishers/years, unresolved identities, and repeated participation rows are inherited. The benchmark uses distinct IDs where requested; it does not repair the dataset. It sums signed transaction values only within explicitly selected types, currencies, and periods. Country questions count activity-country relationships rather than estimating country funding. The budget question explicitly sums original committed rows and does not claim to select the currently applicable budget revision.
 
 The baseline uses hand-written SQL and fixed policy rules for the four limitation questions. It is not an AI model and has no measured natural-language understanding. A 100% baseline shows agreement with the separately implemented Python calculations and scorer, not independent verification of humanitarian facts. No live model comparison has been performed.
 

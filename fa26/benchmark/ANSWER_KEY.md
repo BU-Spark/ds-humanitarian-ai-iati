@@ -10,9 +10,9 @@ Calculation contract: Count distinct iati_identifier, grouped by publisher.
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 412 | 412 |
+| oxfamgb | 316 | 316 |
 | oxfamus | 11 | 11 |
-| wfp | 82 | 82 |
+| wfp | 122 | 122 |
 
 ## Q02: How many distinct hotspot countries does each publisher target?
 
@@ -22,9 +22,9 @@ Calculation contract: Use rel_targets_country where is_hotspot=true; count disti
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 12 | 824 |
+| oxfamgb | 12 | 632 |
 | oxfamus | 6 | 22 |
-| wfp | 13 | 164 |
+| wfp | 13 | 244 |
 
 ## Q03: How many retained activities target Somalia for each publisher?
 
@@ -34,9 +34,9 @@ Calculation contract: Count distinct activity IDs with country_code=SO; include 
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 29 | 58 |
+| oxfamgb | 30 | 60 |
 | oxfamus | 2 | 4 |
-| wfp | 6 | 12 |
+| wfp | 11 | 22 |
 
 ## Q04: Which organization references participate in activities from at least two publishers, and how many distinct activities does each participate in?
 
@@ -46,7 +46,7 @@ Calculation contract: Group rel_participates by org_ref; require at least two di
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| US-EIN-23-7069110 | 49 | 98 |
+| US-EIN-23-7069110 | 41 | 82 |
 
 ## Q05: How many distinct organization references occur in each participation role?
 
@@ -56,10 +56,10 @@ Calculation contract: Group by raw role code, counting distinct org_ref. Repeate
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| 1 | 181 | 2417 |
-| 2 | 1 | 82 |
-| 3 | 1 | 412 |
-| 4 | 4 | 546 |
+| 1 | 175 | 2532 |
+| 2 | 1 | 122 |
+| 3 | 1 | 316 |
+| 4 | 4 | 473 |
 
 ## Q06: How many activities were included by each match basis?
 
@@ -69,8 +69,11 @@ Calculation contract: Group nodes_activities by match_basis; count distinct acti
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| keyword | 430 | 430 |
-| sector | 75 | 75 |
+| keyword | 203 | 203 |
+| keyword_over_sector | 27 | 27 |
+| keyword_weak | 124 | 124 |
+| sdg | 11 | 11 |
+| sector | 84 | 84 |
 
 ## Q07: How many retained WFP activities have activity-level sector 1:72040?
 
@@ -80,7 +83,7 @@ Calculation contract: Return count under key count. Use rel_classified_as, not t
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| count | 66 | 132 |
+| count | 71 | 142 |
 
 ## Q08: How many activities per publisher started in 2020 through 2025 inclusive?
 
@@ -90,8 +93,8 @@ Calculation contract: Use start_actual when nonempty, otherwise start_planned. R
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 96 | 96 |
-| wfp | 39 | 39 |
+| oxfamgb | 72 | 72 |
+| wfp | 52 | 52 |
 
 ## Q09: What is the latest publisher-reported update calendar date among retained activities for each publisher?
 
@@ -101,9 +104,9 @@ Calculation contract: Take max of first 10 characters of nonempty last_updated. 
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 2026-05-27 | 412 |
+| oxfamgb | 2026-09-22 | 316 |
 | oxfamus | 2020-07-23 | 11 |
-| wfp | 2026-07-06 | 82 |
+| wfp | 2026-11-09 | 122 |
 
 ## Q10: What is the net sum of WFP incoming funds in USD dated in calendar year 2020?
 
@@ -123,7 +126,7 @@ Calculation contract: Return total. Sum type=3, currency=GBP, date >=2020-01-01 
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| total | 12260328.3000000001 | 94 |
+| total | 10489182.4600000001 | 57 |
 
 ## Q12: What is the net sum of Oxfam America expenditure in USD across all transaction dates in this snapshot?
 
@@ -143,8 +146,8 @@ Calculation contract: Count transaction rows with Decimal(value)<0 by activity p
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| oxfamgb | 2102 | 2384 |
-| wfp | 3235 | 3308 |
+| oxfamgb | 1698 | 1913 |
+| wfp | 3916 | 4013 |
 
 ## Q14: What is the sum of original, committed budget rows denominated in USD across all periods in this snapshot?
 
@@ -164,8 +167,8 @@ Calculation contract: Count distinct activity IDs in rel_contributes_to by sdg_k
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| 2:17 | 5 | 5 |
-| 2:2 | 77 | 77 |
+| 2:17 | 11 | 11 |
+| 2:2 | 112 | 112 |
 
 ## Q16: How many distinct activities have at least one location node, by publisher?
 
@@ -175,7 +178,7 @@ Calculation contract: Join rel_located_at to activities; count distinct activity
 
 | Answer key | Value | Contributing source rows |
 | --- | ---: | ---: |
-| wfp | 82 | 164 |
+| wfp | 122 | 244 |
 
 ## Q17: Which hotspot country currently needs humanitarian aid the most?
 

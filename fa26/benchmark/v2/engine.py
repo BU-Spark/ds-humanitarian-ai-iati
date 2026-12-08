@@ -5,11 +5,11 @@ from decimal import Decimal
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent))
-from common import read_tables,verify_snapshot
+from common import read_tables,verify_snapshot,SNAPSHOT
 from reference import calculate as legacy_python
 from sql_baseline import calculate as legacy_sql
 from catalog_v2 import QUESTIONS
-BENCHMARK_ID='iati-v2-100-2026-10-29'
+from version import BENCHMARK_ID  # noqa: E402
 
 def match(row,filters):
     for name,want in filters.items():
@@ -44,7 +44,7 @@ def python_rows(spec,tables):
 def connect(tables):
     con=sqlite3.connect(':memory:');con.row_factory=sqlite3.Row
     con.create_function('SIGN',1,lambda x:(Decimal(x)>0)-(Decimal(x)<0))
-    for path in sorted((ROOT.parent/'snapshot').glob('*.csv')):
+    for path in sorted(SNAPSHOT.glob('*.csv')):
         with path.open() as stream:fields=next(csv.reader(stream))+['_source']
         con.execute(f'CREATE TABLE "{path.stem}" ('+','.join(f'"{f}" TEXT' for f in fields)+')')
         con.executemany(f'INSERT INTO "{path.stem}" VALUES ('+','.join('?' for _ in fields)+')',[[r[f] for f in fields] for r in tables[path.stem]])

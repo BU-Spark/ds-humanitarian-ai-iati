@@ -104,7 +104,7 @@ def object_path(store, digest):
     return store / "objects" / digest[:2] / (digest + ".xml")
 
 
-def selection(publishers, all_files=False, index_file=None, local_dir=None):
+def selection(publishers, all_files=False, index_file=None, local_dir=None, index=None):
     """Use the team's existing publisher/file-selection rules, with strict failures."""
     if not publishers or len(publishers) != len(set(publishers)):
         raise ValueError("Select one or more distinct publishers")
@@ -119,7 +119,8 @@ def selection(publishers, all_files=False, index_file=None, local_dir=None):
             for path in paths:
                 entries.append({"publisher": pub, "dataset": safe_name(path.stem), "source": str(path.resolve()), "local": True})
     else:
-        index = json.loads(Path(index_file).read_text()) if index_file else get_json(f"{BULK}/datasets-minimal")
+        if index is None:
+            index = json.loads(Path(index_file).read_text()) if index_file else get_json(f"{BULK}/datasets-minimal")
         for pub in publishers:
             datasets = [d for d in index["datasets"] if d.get("reporting_org_short_name") == pub
                         and wanted(d.get("short_name", ""), all_files)]
@@ -170,8 +171,9 @@ def verify(store, run_id="latest"):
     return manifest
 
 
-def capture(store, publishers, *, all_files=False, index_file=None, local_dir=None,
+def capture(store, publishers, *, all_files=False, index_file=None, local_dir=None, index=None,
             max_bytes=512 * 1024 * 1024, opener=urllib.request.urlopen):
+    """`index` lets a caller (live_updates.py) pass a Bulk Data index it already fetched."""
     store = Path(store)
     with locked(store):
         run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8]
@@ -180,7 +182,7 @@ def capture(store, publishers, *, all_files=False, index_file=None, local_dir=No
                               "all_files": all_files, "hotspots": sorted(HOTSPOTS), "extra_datasets": sorted(EXTRA_DATASETS)},
                     "files": []}
         try:
-            entries = selection(publishers, all_files, index_file, local_dir)
+            entries = selection(publishers, all_files, index_file, local_dir, index)
             manifest["selected_files"] = len(entries)
             manifest["selection"] = entries
             with tempfile.TemporaryDirectory(dir=store, prefix=".staging-") as tmp:
@@ -240,13 +242,19 @@ def export_snapshot(store, destination, run_id="latest"):
             if digest_file(target) != e["sha256"]:
                 raise ValueError("Export checksum mismatch")
         atomic_json(temp / "snapshot.json", manifest)
-        # Reserve the destination so a concurrent export cannot replace it.
-        destination.mkdir()
-        try:
-            os.replace(temp, destination)
-        except BaseException:
-            shutil.rmtree(destination)
-            raise
+        if os.name == "nt":
+            # Windows cannot rename a folder onto an existing (even empty)
+            # one, and os.rename already refuses an existing destination.
+            os.rename(temp, destination)
+        else:
+            # POSIX rename silently replaces an empty folder, so reserve the
+            # destination first; a concurrent export then fails on mkdir.
+            destination.mkdir()
+            try:
+                os.replace(temp, destination)
+            except BaseException:
+                shutil.rmtree(destination)
+                raise
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     return manifest

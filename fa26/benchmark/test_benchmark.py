@@ -29,12 +29,18 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_known_counts_and_money_independent_decimal_loop(self):
         facts={a['id']:a['facts'] for a in self.ref['answers']}
-        self.assertEqual({k:v['value'] for k,v in facts['Q01'].items()},{'oxfamgb':'412','oxfamus':'11','wfp':'82'})
-        t=read_tables();ids={r['iati_identifier'] for r in t['nodes_activities'] if r['publisher']=='oxfamgb'}
+        t=read_tables()
+        from collections import Counter
+        per_pub=Counter(r['publisher'] for r in t['nodes_activities'])      # Q01 recomputed from the dataset, not stored
+        self.assertEqual({k:int(v['value']) for k,v in facts['Q01'].items()},dict(per_pub))
+        ids={r['iati_identifier'] for r in t['nodes_activities'] if r['publisher']=='oxfamgb'}
         values=[Decimal(r['value']) for r in t['nodes_transactions'] if r['iati_identifier'] in ids and r['type']=='3' and r['currency']=='GBP' and r['date'].startswith('2020-')]
         self.assertTrue(values)
         self.assertEqual(Decimal(facts['Q11']['total']['value']),sum(values))
-        self.assertEqual({k:v['value'] for k,v in facts['Q13'].items()},{'oxfamgb':'2102','wfp':'3235'})
+        pub={r['iati_identifier']:r['publisher'] for r in t['nodes_activities']}
+        neg=Counter(pub[r['iati_identifier']] for r in t['nodes_transactions'] if Decimal(r['value'])<0)
+        self.assertEqual({k:int(v['value']) for k,v in facts['Q13'].items()},dict(neg))
+        self.assertTrue(neg)
 
     def test_precision_and_numeric_attack_values(self):
         self.assertTrue(equal_value('100.01','100','decimal'))
@@ -87,15 +93,16 @@ class BenchmarkTests(unittest.TestCase):
     def test_snapshot_hash_tampering_detected_without_touching_snapshot(self):
         with tempfile.TemporaryDirectory(dir=ROOT,prefix='test-snapshot-') as temp:
             dest=Path(temp)
-            for name in load_json(ROOT/'manifest.json')['files']:
+            for name in load_json(common.MANIFEST)['files']:
                 (dest/name).write_bytes((common.SNAPSHOT/name).read_bytes())
+            (dest/'manifest.json').write_bytes(common.MANIFEST.read_bytes())
             with (dest/'nodes_activities.csv').open('ab') as f:f.write(b'\n')
-            with patch.object(common,'SNAPSHOT',dest),self.assertRaisesRegex(ValueError,'hash mismatch'):common.verify_snapshot()
+            with patch.object(common,'SNAPSHOT',dest),patch.object(common,'MANIFEST',dest/'manifest.json'),self.assertRaisesRegex(ValueError,'hash mismatch'):common.verify_snapshot()
 
     def test_all_evidence_resolves_and_zero_count_has_scope(self):
         tables=read_tables()
         valid={r['_source'] for rows in tables.values() for r in rows}
-        valid|={'manifest:'+name for name in load_json(ROOT/'manifest.json')['files']}
+        valid|={'manifest:'+name for name in load_json(common.MANIFEST)['files']}
         for a in self.ref['answers']:
             for fact in a['facts'].values():
                 self.assertTrue(fact['evidence'])

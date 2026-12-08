@@ -89,29 +89,63 @@ class ResolverTests(unittest.TestCase):
 
 
 class CrosscheckTests(unittest.TestCase):
-    """Independent pandas/Decimal references used by notebook 07, pinned to the snapshot."""
+    """Independent csv/Decimal references used by notebook 07. The expected values are computed here a second way
+    from the pinned dataset (not stored), so the test holds for any dataset version; the structural findings
+    (WFP commitments mirror expenditure, no shared partner on raw refs between Oxfam GB and WFP) are asserted as such."""
     @classmethod
     def setUpClass(cls):
+        import csv
         from tools import crosscheck as cc
-        cls.cc = cc; cls.t = cc.load(FA26 / "benchmark" / "snapshot")
+        from config import SNAPSHOT_DIR
+        cls.cc = cc; cls.t = cc.load(SNAPSHOT_DIR)
+        csv.field_size_limit(10_000_000)
+        def rows(name):
+            with (SNAPSHOT_DIR / name).open(encoding="utf-8", newline="") as fh:
+                return list(csv.DictReader(fh))
+        cls.rows = staticmethod(rows)
 
     def test_participation_duplicates_explain_relationship_counts(self):
-        self.assertEqual(self.cc.participation_duplicates(self.t), 210)   # 59,121 - 210 = 58,911
+        from collections import Counter
+        c = Counter((r["org_ref"], r["iati_identifier"], r["role"]) for r in self.rows("rel_participates.csv"))
+        self.assertEqual(self.cc.participation_duplicates(self.t), sum(n - 1 for n in c.values()))
 
     def test_wfp_commitments_mirror_expenditure(self):
+        from decimal import Decimal
+        pub = {a["iati_identifier"]: a["publisher"] for a in self.rows("nodes_activities.csv")}
         m = self.cc.wfp_mirror(self.t)
         self.assertEqual(m["2"], m["4"])
-        self.assertEqual(str(m["2"]["positive"]), "18037403740.15")
+        want = sum((Decimal(r["value"]) for r in self.rows("nodes_transactions.csv")
+                    if r["type"] == "2" and pub[r["iati_identifier"]] == "wfp" and Decimal(r["value"]) > 0), Decimal(0))
+        self.assertEqual(m["2"]["positive"], want)
+        self.assertGreater(want, 0)
 
     def test_shared_partners_zero_on_raw_refs(self):
         self.assertEqual(self.cc.shared_partners(self.t, "oxfamgb", "wfp"), {})
-        self.assertEqual(self.cc.shared_partners(self.t, "oxfamgb", "oxfamus"), {"US-EIN-23-7069110": 49})
+        pub = {a["iati_identifier"]: a["publisher"] for a in self.rows("nodes_activities.csv")}
+        acts = {}
+        for r in self.rows("rel_participates.csv"):
+            if pub[r["iati_identifier"]] in ("oxfamgb", "oxfamus"):
+                acts.setdefault(r["org_ref"], set()).add(r["iati_identifier"])
+        want = {ref: len(a) for ref, a in acts.items() if {pub[i] for i in a} == {"oxfamgb", "oxfamus"}}
+        self.assertEqual(self.cc.shared_partners(self.t, "oxfamgb", "oxfamus"), want)
+        self.assertIn("US-EIN-23-7069110", want)            # Oxfam America's own ref appears on Oxfam GB activities
 
-    def test_somalia_top_funder_matches_published_number(self):
+    def test_somalia_top_funder_matches_independent_sum(self):
+        from decimal import Decimal
+        from collections import defaultdict
+        so = {r["iati_identifier"] for r in self.rows("rel_targets_country.csv") if r["country_code"] == "SO"}
+        tx = {r["tx_id"]: r for r in self.rows("nodes_transactions.csv")}
+        reporter = {r["iati_identifier"]: r["org_ref"] for r in self.rows("rel_reports.csv")}
+        agg = defaultdict(Decimal)
+        for e in self.rows("rel_transaction_edges.csv"):
+            r = tx.get(e["tx_id"])
+            if (e["edge"] == "PROVIDED_BY" and r and r["iati_identifier"] in so and r["type"] == "1" and r["currency"] == "USD"
+                    and e["org_ref"] != reporter.get(r["iati_identifier"])):      # exclude_self, as the tool does
+                agg[e["org_ref"]] += Decimal(r["value"])
+        ref, val = max(agg.items(), key=lambda kv: kv[1])
         top = self.cc.country_top_funders(self.t, "SO", ("1",), "USD", True, 1)
-        self.assertEqual(list(top), ["XM-DAC-302 [USD]"])
-        self.assertEqual(str(top["XM-DAC-302 [USD]"]), "1203270484.23")
-
+        self.assertEqual(list(top), [f"{ref} [USD]"])
+        self.assertEqual(top[f"{ref} [USD]"], val)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

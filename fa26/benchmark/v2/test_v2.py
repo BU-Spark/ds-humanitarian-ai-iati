@@ -79,7 +79,7 @@ class BenchmarkV2Tests(unittest.TestCase):
             with self.assertRaises(ValueError):export(p)
     def test_direct_counts_and_role_preservation(self):
         answers={a['id']:a for a in self.ref['answers']};tables=read_tables()
-        self.assertEqual(answers['V2Q001']['facts']['count']['value'],'505')
+        self.assertEqual(int(answers['V2Q001']['facts']['count']['value']),len(tables['nodes_activities']))
         roles=[q for q in QUESTIONS if q['family']=='organisation-role-counts']
         for q in roles:
             role=q['spec']['links']['rel_participates']['role']
