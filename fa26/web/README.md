@@ -50,11 +50,19 @@ node fa26/web/globe/ui_layout_check.mjs http://127.0.0.1:8080/   # layout, navig
  "thread": {"id": "opaque", "turn": 2, "standalone": "...", "rewritten": true, "options": []}}
 ```
 
-Threads: the first question starts a thread; sending its `thread_id` with the next question makes it a follow-up,
-which is rewritten into one standalone question (one extra model call) and shown as "Understood as ...".
+Threads: the first question starts a thread; sending its `thread_id` with the next question makes it a follow-up.
+Turns go through the conversation host (`src/host.py`, a LangGraph graph: route, host, tools, check, guard). A bare
+detail of the previous data question ("expenditure", "Mali?", "2022") is rebuilt by rule into a complete question
+with no model call; other follow-ups are rewritten by the host model, which must call `ask_data` and may not state a
+number that no tool result of the turn contains. The rewritten question is shown as "Understood as ...".
 A thread belongs to the browser session that created it (httpOnly cookie `atlas_sid`); `GET /api/thread/{id}`
 returns its turns to that session only. On clarify, `thread.options` lists answers the user can tap.
-Threads live in memory: run ONE instance (Fly: `fly scale count 1`; Railway: one replica); a restart forgets them.
+
+Memory: with `DATABASE_URL` set (Postgres), threads are written to the table `atlas_threads` and the host's
+conversation state to a LangGraph `PostgresSaver`, so a redeploy keeps them. Without it both live in memory: run ONE
+instance (Fly: `fly scale count 1`; Railway: one replica) and a restart forgets them. A thread unused for 24 hours
+expires (`THREAD_TTL_S`); expiring a thread also deletes its host checkpoint (`Host.forget`). Limits: 500 threads,
+20 per browser session (`web/threads.py`).
 `/t/{id}` and `/library/...` serve the page so deep links work.
 
 `views.layout` is `dashboard` when the answer has more than one number or cites activity / transaction rows, and
@@ -92,6 +100,24 @@ fly deploy
 ```
 
 The machine stops when idle and starts on the next request. `/api/health` is the health check.
+
+## Deploy to Railway (current live site)
+
+The live site runs on the BU Spark! Railway workspace (project `humanitarial-ai-iati`, service
+`ds-humanitarian-ai-iati`) at https://ds-humanitarian-ai-iati-production.up.railway.app. It is uploaded from a local
+checkout with the Railway CLI, from `fa26/` (the same Dockerfile as Fly):
+
+```bash
+cd fa26
+python web/build_site.py                      # refresh static/data.json before each deploy
+npx -y @railway/cli up
+```
+
+Service variables: `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `ANTHROPIC_API_KEY`, and
+`DATABASE_URL=${{Postgres.DATABASE_URL}}` from the Postgres service in the same project (conversation memory, see
+Threads above). `IATI_CACHE` and `IATI_PROMPT_CACHE` default to 1 (plan and result cache, Anthropic prompt caching).
+If the service is also connected to a GitHub branch, a dashboard redeploy builds that branch instead of the uploaded
+code.
 
 ## UI guardrails
 

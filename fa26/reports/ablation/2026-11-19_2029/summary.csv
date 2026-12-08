@@ -1,0 +1,5 @@
+config,model,repeat,split,n,overall_pct,correctness_pct,evidence_f1_pct,behavior_pct,latency_mean_ms,latency_p50_ms,latency_p95_ms,model_calls,tokens_in,tokens_out,retries,errors,plan_cache_hits,path_tool,path_free_cypher,path_clarify,path_abstain
+baseline,anthropic/claude-sonnet-4-6,1,regression,3,,,,,2903.0,2194.5,5038.2,3,11284,138,0,0,0,3,0,0,0
+baseline,anthropic/claude-sonnet-4-6,1,development,3,,,,,3770.3,3765.8,4072.3,3,11235,152,0,0,0,3,0,0,0
+cache,anthropic/claude-sonnet-4-6,1,regression,3,,,,,2055.9,1967.8,2936.5,3,11284,138,0,0,0,3,0,0,0
+cache,anthropic/claude-sonnet-4-6,1,development,3,,,,,3903.3,3725.4,4441.3,3,11235,152,0,0,0,3,0,0,0
