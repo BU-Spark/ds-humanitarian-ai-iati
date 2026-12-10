@@ -72,6 +72,82 @@ uv run --quiet --with pytest --with-requirements requirements.txt \
 
 Website: `python web/build_site.py`, then `python web/server.py`. It needs Neo4j and model keys in `fa26/.env` (see `fa26/web/README.md`). Without them the page loads with the benchmark example.
 
+## Set up your own deployment
+
+The demo runs on BU Spark accounts until the end of January 2027. To run it on your own accounts you need three: a
+[Neo4j Aura](https://neo4j.com/cloud/aura/) database, an [Anthropic API key](https://console.anthropic.com/), and a
+hosting account ([Railway](https://railway.com/) is what the live site uses; Fly.io also works, see
+[web/README.md](web/README.md)). No data has to be copied from our accounts: the pinned dataset is in this repository.
+
+**1. Install and configure.** From the repository root:
+
+```bash
+pip install -r fa26/requirements.txt -r fa26/retrieval/requirements.txt -r fa26/web/requirements.txt
+cp fa26/.env.example fa26/.env
+```
+
+In `fa26/.env`, set `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD` (from the Aura console when the database is
+created) and `ANTHROPIC_API_KEY`. The other providers in `.env.example` are only for model experiments. Never commit
+`.env`.
+
+**2. Load the database.** The pinned dataset (`fa26/benchmark/snapshot`, 449 activities) goes into an empty Aura
+database, then the knowledge base and suggestions are built and checked against it:
+
+```bash
+python fa26/retrieval/load_neo4j.py --graph-dir fa26/benchmark/snapshot
+python fa26/scripts/build_dataset.py build
+python fa26/scripts/build_dataset.py check
+```
+
+The loader prints CSV rows against database counts. To use newer IATI data instead, run the pipeline
+(`python fa26/src/pipeline.py all`), pin the output as a new version (`build_dataset.py pin`, see the script's help),
+load that folder with `--reset`, and rebuild.
+
+**3. Run locally.**
+
+```bash
+python fa26/web/build_site.py
+python fa26/web/server.py
+```
+
+Open http://127.0.0.1:8080 and ask a question. `http://127.0.0.1:8080/api/meta` should report `"graph": {"ok": true}`.
+
+**4. Deploy on Railway.** Create a project, add a Postgres service (conversation memory), and set these variables on
+the app service:
+
+| Variable | Value |
+|---|---|
+| `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | from Aura |
+| `ANTHROPIC_API_KEY` | your key |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `IATI_BASIC_AUTH` (optional) | `user:password` to put the site behind a login |
+
+Then deploy from `fa26/` (the Dockerfile builds the knowledge base and refuses to deploy if the dataset does not
+verify):
+
+```bash
+cd fa26
+python web/build_site.py
+npx -y @railway/cli login
+npx -y @railway/cli link
+npx -y @railway/cli up
+```
+
+Check `/api/health` (`{"ok": true}`) and `/api/meta` (`graph.ok` true) on the new URL. Point a custom domain at it
+in the Railway service settings.
+
+**Rough monthly cost** (list prices checked 10 December 2026; usage figures are estimates):
+
+| Item | Option | Cost per month |
+|---|---|---|
+| Hosting | Railway Hobby: $5 fee, which includes $5 of usage; a small app plus Postgres may use a little more | about $5 to $10 |
+| Graph database | Aura Free: $0, up to 200,000 nodes and 400,000 relationships (the graph has about 30,000 nodes and 58,000 relationships); pauses when idle | $0 |
+| Graph database | Aura Professional, if it must never pause: from $0.09 per GB per hour, minimum 1 GB | about $65 |
+| Model | Claude Sonnet 4.6: about $13 per 1,000 questions at list price, about $3 with prompt caching (on by default) | about $3 to $13 per 1,000 questions |
+
+At around 1,000 questions a month, the total is about $8 to $25 with Aura Free, or about $75 to $90 with Aura
+Professional. The site also caps traffic at 300 questions per hour.
+
 ## Key results and how far to trust them
 
 - **Hunger filter.** On the sample used for tuning (20 of 50 hunger-related), the pipeline catches all 20 at 84% accuracy. That sample shaped the filter, so the score is optimistic. On the held-out sample (15 of 50, unseen during tuning): **87% recall, 68% precision, 84% accuracy**. Recall is deliberate: missing a hunger activity costs more than keeping a borderline one. About 6 of the 19 kept on the held-out sample are false positives.
