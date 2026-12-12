@@ -180,3 +180,30 @@ Professional. The site also caps traffic at 300 questions per hour.
 5. **Cost:** measured for Sonnet, Opus and GLM-5.3 (see Key results). A fine-tuned synthesis model has not been tried.
 6. **Cross-publisher grouping:** decide how to group activities that describe the same project (see Known limits).
 7. **Year wording:** confirm with users whether "active during" is what they mean.
+
+## Client questions and answers
+
+Add each question with its source and the answer as it stands. Point each answer at the doc or result it rests on, and update it when the answer changes.
+
+### Data accuracy and attribution (30,000-activity analysis, five publishers)
+
+- **Q: Did we check data accuracy and relevance against narrative text (actual spend by activity area, attribution vs contribution)?**
+  A: Partly. The hunger filter reads narrative text and can override sector codes. Geography, sector codes outside the filter, spend by activity area, and attribution vs contribution were not checked.
+- **Q: Did we merge publishers that describe the same programme as implementer vs funder?**
+  A: No. Organisations are merged by name. Activities are not merged across publishers, and funder and implementer roles stay separate.
+- **Q: Would the system catch one project split across funders with different IATI codes?**
+  A: No. Each activity counts as its own project. See Known limits.
+
+### Evaluation and models
+
+- **Q: How were the knowledge base evaluation questions made?**
+  A: Drafted by an AI assistant from text-pattern search and WFP activity codes, then judged by reading each candidate. Not independent. A person needs to check the judgments.
+- **Q: Why one model for planning and for synthesis? Would a cheaper planner or a fine-tuned synthesis model work?**
+  A: Sonnet 4.6 is the planner because the benchmark found it as accurate as Opus and the fastest. Synthesis is not a model: the answer sentence is built from verified facts. Cost per answer has not been measured. GLM flash and a fine-tuned model have not been tested on the benchmark.
+- **Q: How are interpretation errors caught, such as double counting or the wrong year?**
+  A: Values are checked against the rows they cite. Interpretation is checked only by the benchmark's reference answers, so questions outside it are not covered. Double counting across publishers and the year definition are open (see Known limits).
+
+### From the project description
+
+- _Placeholder: add the project-description questions and answers here._
+
