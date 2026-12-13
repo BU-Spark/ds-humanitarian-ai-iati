@@ -183,27 +183,85 @@ Professional. The site also caps traffic at 300 questions per hour.
 
 ## Client questions and answers
 
-Add each question with its source and the answer as it stands. Point each answer at the doc or result it rests on, and update it when the answer changes.
-
-### Data accuracy and attribution (30,000-activity analysis, five publishers)
-
-- **Q: Did we check data accuracy and relevance against narrative text (actual spend by activity area, attribution vs contribution)?**
-  A: Partly. The hunger filter reads narrative text and can override sector codes. Geography, sector codes outside the filter, spend by activity area, and attribution vs contribution were not checked.
-- **Q: Did we merge publishers that describe the same programme as implementer vs funder?**
-  A: No. Organisations are merged by name. Activities are not merged across publishers, and funder and implementer roles stay separate.
-- **Q: Would the system catch one project split across funders with different IATI codes?**
-  A: No. Each activity counts as its own project. See Known limits.
-
-### Evaluation and models
-
-- **Q: How were the knowledge base evaluation questions made?**
-  A: Drafted by an AI assistant from text-pattern search and WFP activity codes, then judged by reading each candidate. Not independent. A person needs to check the judgments.
-- **Q: Why one model for planning and for synthesis? Would a cheaper planner or a fine-tuned synthesis model work?**
-  A: Sonnet 4.6 is the planner because the benchmark found it as accurate as Opus and the fastest. Synthesis is not a model: the answer sentence is built from verified facts. Cost per answer has not been measured. GLM flash and a fine-tuned model have not been tested on the benchmark.
-- **Q: How are interpretation errors caught, such as double counting or the wrong year?**
-  A: Values are checked against the rows they cite. Interpretation is checked only by the benchmark's reference answers, so questions outside it are not covered. Double counting across publishers and the year definition are open (see Known limits).
+Add each question with its source and the answer as it stands. Point each answer at the doc or result it rests on, and update it when the answer changes. Answers marked _draft_ were written from the repository after the meeting and have not been sent to the person who asked.
 
 ### From the project description
 
-- _Placeholder: add the project-description questions and answers here._
+The seven base questions in the project description.
 
+1. **How can IATI data from Oxfam GB, Oxfam America and WFP be cleaned and normalised into a reliable knowledge graph?**
+   The pipeline parses the XML, keeps hunger-related activities in the 13 hotspot countries, resolves organisations and exports graph tables. The tables are pinned as one snapshot and loaded into Neo4j, and every node and relationship keeps its source rows. The hunger filter is measured on two hand-labelled samples (see Key results). Duplicate organisations are merged by a hand-checked table applied in the queries, not rewritten in the data. See [README.md](README.md), [docs/hunger-filter.md](docs/hunger-filter.md) and [docs/neo4j-and-cypher.md](docs/neo4j-and-cypher.md).
+2. **How can ingestion and cleaning be automated so updated data is loaded each day?**
+   Built and tested, but not running on a schedule yet. The refresh workflow starts daily and does real work when the last good refresh is 7 or more days old. It stores verified raw snapshots, never replaces good data with a failed download, and opens a pull request for review instead of changing the site's data directly. GitHub runs scheduled workflows only from the default branch, and the workflow file is not on `main`. See [docs/refresh.md](docs/refresh.md) and [docs/raw-snapshots.md](docs/raw-snapshots.md).
+3. **Which data-quality issues most affect relationships between organisations, activities, locations, sectors and funding?**
+   - **Organisation identity.** 87 of 235 organisations have no IATI identifier, and the same funder can carry different identifiers under different publishers (WFP, FCDO, ECHO, UNICEF). Shared-partner and top-funder answers depend on the duplicate table.
+   - **Sector codes.** Oxfam GB uses its own vocabulary and Oxfam America only "unallocated", so for Oxfam, whether an activity is about hunger rests on text alone.
+   - **Money.** The transaction type, negative transactions (about 23% of all transactions) and money WFP passes to Oxfam GB each change a total.
+   - **Gaps.** Oxfam America publishes no funders or partners.
+
+   See [retrieval/findings.md](retrieval/findings.md), [retrieval/funding_definition.md](retrieval/funding_definition.md) and [reports/2026-10-15_baseline_and_schema_findings.md](reports/2026-10-15_baseline_and_schema_findings.md).
+4. **What Neo4j schema best represents these entities while staying extensible to future publishers?**
+   Organisations, activities, countries, regions, sectors, transactions, budgets and their links, as listed in the [field dictionary](../dataset-documentation/DATASETDOC.md#field-dictionary). Each relationship keeps a list of source rows, and money is also stored in whole cents so totals are exact. Results and indicators are not loaded. Adding a fourth publisher has not been tried. It would at least need its organisations added to the duplicate table and a new hunger-filter sample. See [docs/neo4j-and-cypher.md](docs/neo4j-and-cypher.md) and [retrieval/README.md](retrieval/README.md).
+5. **Can Graph RAG give reliable natural-language access to funding and activity information while preserving source traceability?**
+   Within the dataset's scope, the benchmark says yes. Sonnet 4.6 scores 97.0 on the 60 regression and development questions, and every number shown is checked against the rows it cites. The engine is a planner that picks tested query templates and retrieval tools, plus keyword search for topics. It does not use vector search, and free Cypher is only a fallback. No held-out score is recorded in this repository. See Key results, [benchmark/v2/README.md](benchmark/v2/README.md) and [web/README.md](web/README.md).
+6. **What challenges appear when cleaned data is compared with a broader, minimally processed part of the IATI corpus?**
+   Not done. No broader part of the corpus was loaded, and there is no raw-versus-cleaned comparison in this repository. The nearest material is the summer graph against the pinned dataset (505 and 449 activities) and the hunger-filter scores before and after the redesign. This is deliverable 5 in the project description and is left for a next team.
+7. **What publishing practices would make IATI data more consistent and easier to use?**
+   No recommendations document has been written yet (deliverable 4). _Draft_, from the findings under question 3:
+   - Use registered organisation identifiers instead of names, and the same identifier for a partner across reports.
+   - Publish standard (DAC) sector codes alongside any internal categories.
+   - Say why a transaction is negative.
+   - When passing money to another publisher, name the provider's activity, so the money can be matched and not counted twice.
+
+### Final client meeting (4 December): guest questions
+
+- **Olivier: Did we check data accuracy and relevance against narrative text (actual spend by activity area, attribution vs contribution)?**
+  A: Partly. The hunger filter reads titles and descriptions and can override sector codes. Country codes were not checked against the narrative, transactions were not linked to it, and attribution versus contribution was not studied.
+- **Olivier: Did we merge publishers that describe the same programme as implementer vs funder?**
+  A: No. Organisations are merged by name and identifier. Activities are not merged across publishers, and funder and implementer roles stay separate. Flagged for a next team.
+- **Ahmed: Would the system catch one project split across funders with different IATI codes?**
+  A: No. Each IATI activity identifier is its own record. Linking records across publishers is left for future work. See Known limits.
+- **Yassine: How do you handle two publishers reporting conflicting information about the same activity?**
+  A: Each publisher's record stays separate under its own identifier, and nothing reconciles them. When a money total spans publishers, the money one reports as received from the other is stated next to it and not subtracted (rule QF-22 in [constraints/engine/2026-12-01_question_frame.md](constraints/engine/2026-12-01_question_frame.md)).
+- **Yassine: How does the system tell missing data in IATI from something that genuinely hasn't happened?** (not answered at the meeting)
+  A, _draft_: It separates three cases:
+  - Questions outside the dataset, such as another country or publisher, get a coverage message (QF-2, QF-17).
+  - A search that matches nothing gives an explicit "no matching data" and is never reported as 0 (QF-19).
+  - A real zero cites the tables it searched (ANS-5 in [constraints/engine/2026-11-20_answer-safety.md](constraints/engine/2026-11-20_answer-safety.md)).
+
+  It cannot tell whether something absent from IATI did not happen or was not published. For example, Oxfam America publishes no Incoming Funds at all, and no publisher here reports planned disbursements. Coverage notes say so where the gap is known.
+- **Kenny: How were the evaluation questions chosen?**
+  A: For the benchmark, Deniz began with realistic analyst questions and then made them harder with combined filters, ambiguous organisation names, financial edge cases and missing information. Answers are graded on the value, the cited rows, and whether the system asks for clarification when it should. See [benchmark/v2/README.md](benchmark/v2/README.md). The knowledge base questions were drafted by an AI assistant from text-pattern search and WFP activity codes, then judged by reading each candidate. They are not independent, and a person still needs to check the judgments.
+- **Olivier: Why one model for planning and for synthesis? Would a cheaper planner or a fine-tuned synthesis model work?**
+  A: Sonnet 4.6 plans because on the benchmark it matched Opus and GLM-5.3 in accuracy and was faster. GLM ran longer and less consistently, and Opus cost more for similar accuracy. The facts in an answer are never model-written: the conversation model only words the reply, and a guard replaces it if it states a number that is not in the verified result. Cost is in Key results. GLM Flash and a fine-tuned synthesis model have not been run on the benchmark.
+- **Olivier: Have you considered a synthetic set of 2,000+ questions for wider coverage?**
+  A: Not yet. The benchmark was kept at 100 so every expected answer and its rows could be checked. A larger generated set would cover more variations, but its answers would need the same checking, or the tests would score against another model's mistakes.
+- **Lindsey: How are interpretation errors caught, such as double counting or the wrong year?**
+  A: Values are checked against the rows they cite. Interpretation is checked only by the benchmark's reference answers, which are computed separately from the data, so questions outside it are not covered. Paired questions that change only the year or the counting rule would strengthen this. Not built yet.
+- **Omar: What was the trickiest data or graph-modelling problem, and how was it handled?** (not answered at the meeting)
+  A, _draft_: Deciding what a money total means. It changes with the transaction type, negative transactions, and money that one publisher passes to another. We fixed one definition of funding (Incoming Funds), show positive amounts, adjustments and net separately, and state cross-publisher overlap without subtracting it. The second problem was organisation identity (see question 3 above). See [retrieval/funding_definition.md](retrieval/funding_definition.md) and [docs/neo4j-and-cypher.md](docs/neo4j-and-cypher.md).
+- **Omar: Was there a finding that genuinely surprised you?** (not answered at the meeting)
+  A, _draft_: Two findings stand out, and neither shows in one publisher's table:
+  - 37% of Oxfam GB's Incoming Funds (GBP 199.5 million, 225 rows) names WFP as the provider, so adding the two publishers counts that money twice.
+  - Negative transactions almost always cancel earlier money from the same donor and activity. For WFP, 0.2% of negative money is left uncancelled.
+
+  See [retrieval/funding_definition.md](retrieval/funding_definition.md) and [retrieval/findings_negatives.md](retrieval/findings_negatives.md).
+
+### Earlier client meetings
+
+- **Brent (9 October): Should indirect support (infrastructure, staffing) count as hunger-related?**
+  A: Brent leaned towards including indirect support that is tied to a hunger goal and kept identifiable. Andrew added that this means actual secondary activities, not assumed benefits. [docs/hunger-filter.md](docs/hunger-filter.md) still lists this as "waiting on the client" and should be updated.
+- **Sylvan (23 October): Is the hunger filter applied at retrieval or before the graph? Could it weight matches instead of yes/no?**
+  A: It runs in the pipeline before the graph is built, so the graph holds only kept activities. Each kept activity now carries a `confidence` (high, medium, low) and the terms that matched. See [docs/hunger-filter.md](docs/hunger-filter.md).
+- **Amy (6 November): Are negative transactions returned money, promised money not given, or something else?**
+  A: The data does not say. Most cancel earlier money from the same donor and activity, and over a third of WFP's are same-day moves to a sibling activity in the same country plan. They are shown as a separate "adjustments" figure. See [retrieval/findings_negatives.md](retrieval/findings_negatives.md).
+- **Brent (6 November): IATI separates planned and actual transactions. Does that change the totals?**
+  A: Not in this data. No publisher here reports planned disbursements, and the value date equals the transaction date on every row. See [retrieval/findings_negatives.md](retrieval/findings_negatives.md).
+- **Emmanuel (6 November): Why use WFP data to represent hunger? Could other organisations' and research groups' data be included?**
+  A: The three publishers and the FAO-WFP hotspot countries were inherited from the summer prototype. Which activities count as hunger is set by the team's filter, not by WFP's definitions. Other sources would go through the same pipeline but were not added. His suggestion to separate undernutrition from food insecurity was not built.
+- **Brent (20 November): Should the system keep a history of funding changes, or only the latest values?**
+  A: Brent called version comparison a nice-to-have. The site shows the pinned dataset only, but raw snapshots are kept, so a comparison can be built later.
+- **Brent (20 November): What should the final documentation include beyond setup and usage?**
+  A: A short plain-language summary (what the project is, why it matters, future directions) to share with guests and podcast contacts, and the team's experience with Neo4j, graphs and Cypher. The second is [docs/neo4j-and-cypher.md](docs/neo4j-and-cypher.md). There is no plain-language summary in this repository yet.
+- **Brent (20 November): Should a next team take on the whole IATI corpus, a larger segment, or the foundations?**
+  A: George said it depends on IATI's needs: large-scale work needs data engineering (layered storage feeding the graph), while analysis work needs more UI and explanation. Brent suggested a country case study with many organisations, such as Ukraine.
