@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IATI Atlas Engine</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@300;400;500;600;700;800&display=swap">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#07090F; --bg2:#0B0F17; --panel:#10151F; --panel2:#151C29; --line:#1F2836; --line2:#2C3749;
+  --t1:#EEF2F8; --t2:#A9B4C4; --t3:#6B7789;
+  --glow:#5BA8FF; --amber:#F2B544; --ok:#5FD65F; --bad:#FF7B72;
+  --c-act:#3987e5; --c-org:#d95926; --c-money:#199e70; --c-count:#c98500;
+  --sans:"Fira Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Fira Code",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--t1);font:15px/1.55 var(--sans);overflow-x:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+.gut{padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+.max{max-width:1280px;margin:0 auto}
+code,.mono{font-family:var(--mono)}
+
+nav{position:sticky;top:0;z-index:40;background:rgba(7,9,15,.7);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.05)}
+nav .max{height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700}
+.logo i{width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#9CCBFF,#2A6FD0 55%,#0B2550);box-shadow:0 0 16px rgba(91,168,255,.5)}
+.navr{display:flex;gap:10px;align-items:center;font:12px var(--mono);color:var(--t3)}
+.tag{color:#1a1205;background:var(--amber);border-radius:999px;padding:3px 9px;font-weight:500}
+
+/* intro */
+.intro{position:relative;padding-block:72px 40px;overflow:hidden}
+.intro::before{content:"";position:absolute;inset:0;background:radial-gradient(640px 360px at 75% 20%,rgba(57,135,229,.18),transparent 70%);pointer-events:none}
+.kicker{font:500 12px var(--mono);color:var(--glow);letter-spacing:.08em;text-transform:uppercase}
+h1{font-size:clamp(36px,5.6vw,66px);line-height:1.02;letter-spacing:-.035em;font-weight:800;margin:14px 0 14px;text-wrap:balance;max-width:900px}
+h1 em{font-style:normal;background:linear-gradient(90deg,#9CCBFF,#3987e5 45%,#F2B544);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--t2);font-size:17px;max-width:640px;margin:0}
+.mods{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-top:36px}
+@media (max-width:900px){.mods{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.mod{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:left;transition:border-color .2s,transform .2s}
+.mod:hover{border-color:var(--glow);transform:translateY(-2px)}
+.mod b{display:block;font:600 26px var(--mono);letter-spacing:-.02em}
+.mod span{font-size:12px;color:var(--t3)}
+
+/* story */
+.story{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:40px;padding-block:20px 80px}
+.story .steps{order:1}.story .stage{order:2}
+@media (max-width:960px){.story .stage{order:0}.story .steps{order:1}}
+@media (max-width:960px){.story{grid-template-columns:minmax(0,1fr)}}
+.stage{position:sticky;top:72px;height:calc(100vh - 92px);min-height:560px;display:flex;flex-direction:column;gap:12px}
+@media (max-width:960px){.stage{top:56px;height:auto;min-height:0;z-index:5;background:var(--bg);padding-block:8px}}
+.mapbox{flex:1;min-height:0;position:relative;background:#060912;border:1px solid var(--line);border-radius:20px;overflow:hidden;isolation:isolate}
+.mapbox::before{content:"";position:absolute;inset:-30%;z-index:-1;background:radial-gradient(38% 32% at 22% 28%,rgba(144,133,233,.30),transparent 70%),radial-gradient(34% 30% at 78% 34%,rgba(57,135,229,.28),transparent 70%),radial-gradient(40% 34% at 50% 82%,rgba(25,158,112,.22),transparent 70%),radial-gradient(26% 24% at 82% 80%,rgba(242,181,68,.16),transparent 70%);filter:blur(30px);animation:aurora 18s ease-in-out infinite alternate}
+@keyframes aurora{0%{transform:translate3d(-3%,-2%,0) rotate(0deg) scale(1)}50%{transform:translate3d(3%,2%,0) rotate(8deg) scale(1.06)}100%{transform:translate3d(-2%,3%,0) rotate(-6deg) scale(1.02)}}
+.mapbox::after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px;mask-image:radial-gradient(ellipse at 50% 50%,#000 40%,transparent 85%);-webkit-mask-image:radial-gradient(ellipse at 50% 50%,#000 40%,transparent 85%);pointer-events:none}
+#map{position:absolute;inset:0;width:100%;height:100%}
+@media (max-width:960px){.mapbox{height:230px;flex:none}.hint{display:none}}
+#map text{font-family:var(--sans);fill:var(--t2);font-size:12px}
+.st{cursor:pointer}
+.st .halo{opacity:.0;transition:opacity .4s}
+.st .ring{fill:none;stroke-width:1.5;opacity:0;transition:opacity .3s}
+.st circle.core{fill-opacity:.22;stroke-width:1.6;stroke-opacity:.55;transition:fill-opacity .35s,stroke-opacity .35s}
+.st .orbit{opacity:0;transition:opacity .3s}
+.st text.ic{font:600 11px var(--mono);fill:#EEF2F8;text-anchor:middle;pointer-events:none;opacity:.75}
+.st text.nm{text-anchor:middle;font-weight:500;fill:#A9B4C4}
+.st.done circle.core{fill-opacity:.45;stroke-opacity:.8}.st.done .halo{opacity:.35}
+.st.on circle.core{fill-opacity:.95;stroke-opacity:1;filter:url(#glow)}
+.st.on .halo{opacity:1}.st.on .orbit{opacity:1}.st.on text.ic{opacity:1}.st.on text.nm{fill:#EEF2F8}
+.st.on .ring{opacity:1;animation:ring 2.2s ease-out infinite}
+.st:hover circle.core{stroke-opacity:1;fill-opacity:.6}
+@keyframes ring{from{r:30;opacity:.9}to{r:56;opacity:0}}
+.edge{fill:none;stroke-width:1.6;stroke-opacity:.28;transition:stroke-opacity .4s,stroke-width .4s}
+.edge.lit{stroke-opacity:1;stroke-width:2.6;stroke-dasharray:2 9;stroke-linecap:round;animation:dash .9s linear infinite;filter:url(#glow)}
+.edge.retry{stroke-dasharray:4 6}
+@keyframes dash{to{stroke-dashoffset:-22}}
+#packet circle{fill:#fff}
+.hint{position:absolute;right:14px;top:12px;font:11px var(--mono);color:var(--t3);z-index:1}
+
+.inset{height:190px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;overflow:hidden;position:relative}
+@media (max-width:960px){.inset{height:128px}}
+@media (max-width:640px){.navr .src{display:none}}
+.inset .ttl{font:500 11px var(--mono);color:var(--t3);margin-bottom:8px;display:flex;justify-content:space-between}
+.ins{animation:fadein .5s ease}
+@keyframes fadein{from{opacity:0;transform:translateY(6px)}}
+.typed{font:13px/1.6 var(--mono);white-space:pre-wrap;color:#C9D6E8}
+.typed .k{color:#7FB6FF}.typed .s{color:var(--amber)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:11.5px var(--mono);border:1px solid var(--line2);border-radius:7px;padding:3px 8px;color:var(--t2);background:var(--bg2);opacity:0;transform:scale(.8);animation:pop .35s ease forwards}
+.chip.hl{border-color:var(--glow);color:#DDEBFF;background:#13305A}
+@keyframes pop{to{opacity:1;transform:none}}
+.tiles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.tiles div{height:34px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font:9.5px var(--mono);color:var(--t3);padding:3px 5px;overflow:hidden;line-height:1.2;opacity:0;animation:pop .3s ease forwards}
+.tiles div.hl{border-color:var(--glow);background:#13305A;color:#DDEBFF;box-shadow:0 0 16px rgba(91,168,255,.4)}
+.ticks{display:grid;gap:8px}
+.tick{display:flex;gap:10px;align-items:center;font-size:13px;opacity:0;animation:pop .35s ease forwards}
+.tick i{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:11px;background:rgba(95,214,95,.15);color:var(--ok);flex:none}
+.bigval{font:600 34px var(--mono);letter-spacing:-.03em}
+
+.steps{padding-top:10vh}
+.step{min-height:78vh;display:flex;flex-direction:column;justify-content:center;opacity:.28;transition:opacity .4s}
+.step.on{opacity:1}
+@media (max-width:960px){.step{min-height:60vh}}
+.step .no{font:600 12px var(--mono);color:var(--glow)}
+.step h3{font-size:clamp(24px,2.6vw,32px);letter-spacing:-.02em;line-height:1.12;margin:8px 0 12px;text-wrap:balance}
+.step p{color:var(--t2);margin:0 0 18px;max-width:440px}
+.step p b{color:var(--t1);font-weight:500}
+.open{align-self:flex-start;display:inline-flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:8px 14px;font-size:13px;transition:border-color .2s,background .2s}
+.open:hover{border-color:var(--glow);background:#13305A}
+.open svg{width:14px;height:14px}
+
+/* library overlay */
+#lib{position:fixed;inset:0;z-index:60;background:var(--bg);overflow:auto;-webkit-overflow-scrolling:touch}
+.libtop{position:sticky;top:0;z-index:2;background:rgba(5,7,11,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.libtop .max{height:58px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.crumbs{display:flex;gap:8px;align-items:center;font:13px var(--mono);color:var(--t3);flex-wrap:wrap;min-width:0}
+.crumbs button{background:none;border:0;padding:0;color:var(--t2)}
+.crumbs button:hover{color:var(--t1)}
+.crumbs b{color:var(--t1);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{background:var(--panel2);border:1px solid var(--line2);border-radius:9px;width:34px;height:34px;display:grid;place-items:center;flex:none}
+.libbody{padding-block:28px 60px}
+.libhead h2{font-size:clamp(26px,3.4vw,40px);letter-spacing:-.025em;margin:6px 0 8px}
+.libhead p{color:var(--t2);max-width:720px;margin:0}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin:22px 0 16px}
+.filters button{background:transparent;border:1px solid var(--line2);border-radius:999px;padding:5px 12px;font-size:12.5px;color:var(--t2)}
+.filters button.on{background:var(--t1);color:var(--bg);border-color:var(--t1)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.card{position:relative;text-align:left;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:16px;min-height:150px;display:flex;flex-direction:column;gap:8px;transition:border-color .2s,transform .2s,box-shadow .2s;opacity:0;animation:cardin .45s ease forwards}
+.card:hover{border-color:var(--glow);transform:translateY(-3px);box-shadow:0 14px 40px rgba(0,0,0,.4)}
+@keyframes cardin{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.card .nm{font:500 14px var(--mono);color:var(--t1);word-break:break-word}
+.card .ds{font-size:13px;color:var(--t2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.card .ft{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;font:11px var(--mono);color:var(--t3)}
+.pill{border:1px solid var(--line2);border-radius:999px;padding:1px 8px}
+.cat{display:inline-flex;align-items:center;gap:6px;font:11px var(--mono);color:var(--t3)}
+.cat i{width:8px;height:8px;border-radius:2px}
+
+/* detail */
+.det{animation:fadein .4s ease}
+.dhead{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.dhead h2{font:600 clamp(22px,3vw,32px) var(--mono);letter-spacing:-.02em;margin:6px 0 8px;word-break:break-word}
+.dhead p{color:var(--t2);max-width:760px;margin:0}
+.note{margin-top:12px;font-size:13px;color:var(--t2);border-left:2px solid var(--amber);padding:4px 0 4px 12px;max-width:760px}
+.cov{position:relative}
+.covbtn{background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:7px 12px;font:12px var(--mono);color:var(--t2)}
+.covbtn:hover{border-color:var(--glow)}
+.covpop{position:absolute;right:0;top:42px;z-index:5;width:min(420px,86vw);background:var(--panel2);border:1px solid var(--line2);border-radius:12px;padding:12px;box-shadow:0 20px 50px rgba(0,0,0,.5);max-height:320px;overflow:auto}
+.covpop div{font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)}
+.covpop div:last-child{border:0}
+.covpop code{color:var(--glow);font-size:11.5px;margin-right:6px}
+.covpop small{display:block;color:var(--t3);font:11px var(--mono);margin-bottom:6px}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;margin-top:22px}
+@media (max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
+.box h4{margin:0 0 10px;font:500 11.5px var(--mono);color:var(--t3);letter-spacing:.06em;text-transform:uppercase;display:flex;justify-content:space-between;gap:8px}
+pre.code{margin:0;font:12.5px/1.65 var(--mono);color:#C9D6E8;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+pre.code .k{color:#7FB6FF;font-weight:500}
+pre.code .f{color:#C8A2FF}
+pre.code .s{color:var(--amber)}
+pre.code .lb{color:#7FE0C0}
+pre.code .p{color:#1a1205;background:var(--amber);border-radius:4px;padding:0 3px;transition:box-shadow .2s,background .2s}
+pre.code .p.hot{box-shadow:0 0 0 2px #fff;background:#FFD27A}
+pre.code .v{color:#0B1A10;background:var(--ok);border-radius:4px;padding:0 3px;animation:flash .8s ease}
+@keyframes flash{from{background:#fff}}
+table.pt{width:100%;border-collapse:collapse;font-size:12.5px}
+.pt th,.pt td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.pt th{font:500 11px var(--mono);color:var(--t3)}
+.pt td:first-child{font-family:var(--mono);color:var(--t1);white-space:nowrap}
+.pt tr.hot td{background:rgba(242,181,68,.08)}
+.pt .req{color:var(--amber);font:10.5px var(--mono)}
+.pt .en{display:flex;flex-wrap:wrap;gap:3px}
+.pt .en span{font:10.5px var(--mono);background:var(--bg2);border:1px solid var(--line2);border-radius:4px;padding:0 5px;color:var(--t2)}
+.tbl{overflow-x:auto}
+
+/* trial run */
+.run{margin-top:14px}
+.runbar{display:flex;gap:8px;flex-wrap:nowrap;align-items:center;margin-bottom:12px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
+.runbar .ex{flex:none;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.runbar .go{flex:none;position:sticky;left:0;z-index:1}
+.ex{background:var(--bg2);border:1px solid var(--line2);border-radius:9px;padding:6px 10px;font-size:12.5px;text-align:left;max-width:100%}
+.ex.on{border-color:var(--glow);background:#13305A}
+.ex code{color:var(--glow);font-size:11px;margin-right:6px}
+.go{background:linear-gradient(180deg,#4C97F0,#2A6FD0);border:0;border-radius:9px;padding:7px 16px;font-weight:600;font-size:13px;color:#fff;box-shadow:0 6px 18px rgba(57,135,229,.35)}
+.lane{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;position:relative}
+@media (max-width:900px){.lane{grid-template-columns:minmax(0,1fr)}}
+.lane .ph{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:150px;min-width:0;opacity:.35;transition:opacity .35s,border-color .35s,box-shadow .35s}
+.lane .ph.on{opacity:1;border-color:var(--glow);box-shadow:0 0 0 1px rgba(91,168,255,.25),0 10px 30px rgba(0,0,0,.35)}
+.lane .ph.done{opacity:1}
+.ph .h{font:500 11px var(--mono);color:var(--t3);margin-bottom:8px;display:flex;gap:6px;align-items:center}
+.ph .h i{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-style:normal;background:var(--panel2);color:var(--glow);font-size:10px}
+.ph .b{font:12px/1.55 var(--mono);color:#C9D6E8;word-break:break-word}
+.ph .b .ok{color:var(--ok)}.ph .b .mut{color:var(--t3)}
+.ph svg{width:100%;height:auto;display:block}
+.ph svg text{font:10px var(--mono);fill:var(--t2)}
+.res{font:600 20px var(--mono);letter-spacing:-.02em;color:var(--t1)}
+.why{margin-top:12px;font-size:13px;color:var(--t2)}
+
+/* resolver */
+.ladder{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:18px 0}
+@media (max-width:800px){.ladder{grid-template-columns:minmax(0,1fr)}}
+.rung{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12.5px;color:var(--t2);transition:all .3s}
+.rung b{display:block;font:500 12px var(--mono);color:var(--t1);margin-bottom:4px}
+.rung.pass{opacity:.4}
+.rung.hit{border-color:var(--ok);background:rgba(95,214,95,.07);color:var(--t1);box-shadow:0 0 24px rgba(95,214,95,.12)}
+.demo{display:flex;gap:6px;flex-wrap:wrap}
+.demo button{background:var(--bg2);border:1px solid var(--line2);border-radius:8px;padding:5px 10px;font:12px var(--mono)}
+.demo button.on{border-color:var(--glow);background:#13305A}
+.out{margin-top:12px;min-height:60px}
+
+/* checks */
+.tester input{width:100%;font:13px var(--mono);background:var(--bg2);border:1px solid var(--line2);border-radius:9px;padding:10px 12px;color:var(--t1)}
+.verdict{margin-top:10px;font:13px var(--mono);display:flex;gap:8px;align-items:center}
+.verdict.ok{color:var(--ok)}.verdict.no{color:var(--bad)}
+.samples{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.samples button{background:transparent;border:1px dashed var(--line2);border-radius:7px;padding:3px 8px;font:11.5px var(--mono);color:var(--t2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rules{display:grid;gap:6px;margin-top:12px}
+.rules div{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--t2)}
+.rules div i{font-style:normal;width:16px;flex:none;text-align:center}
+.rules div.no{color:var(--bad)}.rules div.ok i{color:var(--ok)}
+.codes{display:flex;flex-wrap:wrap;gap:6px}
+.codes span{font:12px var(--mono);border:1px solid var(--line2);border-radius:6px;padding:3px 8px;background:var(--bg2)}
+
+/* schema */
+.schemawrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;margin-top:20px}
+@media (max-width:900px){.schemawrap{grid-template-columns:minmax(0,1fr)}}
+#schema text{font-family:var(--sans);fill:var(--t2);font-size:12px}
+.sn{cursor:pointer}
+.sn circle{transition:stroke-width .2s}
+.sn:hover circle,.sn.on circle{stroke:#fff;stroke-width:2.5}
+.se path{fill:none;stroke:#3A4659;stroke-width:1.5}
+.se.on path{stroke:var(--glow);stroke-width:2.5}
+.se text{font:10px var(--mono)!important;fill:var(--t3)!important}
+.se.on text{fill:var(--t1)!important}
+.empty{opacity:.3}
+.props{font:12px/1.7 var(--mono);color:var(--t2)}
+.props b{color:var(--t1)}
+
+footer{color:var(--t3);font-size:12px;padding-block:24px 40px;border-top:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.chip,.tiles div,.tick,.card{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+
+<nav class="gut"><div class="max">
+  <div class="logo"><i></i>IATI Atlas <span style="color:var(--t3);font-weight:400">/ engine</span></div>
+  <div class="navr"><span class="src">content from fa26/src and fa26/retrieval</span> <span class="tag">MOCKUP</span></div>
+</div></nav>
+
+<header class="intro gut"><div class="max">
+  <div class="kicker">Under the hood</div>
+  <h1>Follow one question <em>through the engine</em>.</h1>
+  <p class="lead">Scroll to watch a real benchmark question move through each module. Click any station to open its library: every template, tool, alias group, check and graph label, as it exists in the repository.</p>
+  <div class="mods" id="mods"></div>
+</div></header>
+
+<section class="gut"><div class="max story">
+  <div class="stage">
+    <div class="mapbox">
+      <svg id="map" viewBox="0 0 620 560" preserveAspectRatio="xMidYMid meet" aria-label="Engine map"></svg>
+      <div class="hint">click a station to open its library</div>
+    </div>
+    <div class="inset"><div class="ttl"><span id="insT"></span><span id="insS"></span></div><div id="ins"></div></div>
+  </div>
+  <div class="steps" id="steps"></div>
+</div></section>
+
+<footer class="gut"><div class="max">IATI Atlas · BU Spark! × Humanitarian AI Today · <span id="srcLabel">Data: benchmark snapshot, 505 activities</span> · Globe: three.js (MIT), Natural Earth</div></footer>
+
+<div id="lib" hidden>
+  <div class="libtop gut"><div class="max">
+    <div class="crumbs" id="crumbs"></div>
+    <button class="x" id="close" aria-label="Close library"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div></div>
+  <div class="libbody gut"><div class="max" id="libbody"></div></div>
+</div>
+
+<script>const D=/*DATA*/;</script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const FAIL_MSG='No number is shown: the query did not pass the checks after two retries. Try naming the organisation, the money measure (expenditure, disbursements, commitments or incoming funds) and the currency.';
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e;};
+const wait=ms=>new Promise(r=>setTimeout(r,RM?0:ms));
+const CATS={'activities':['Activities','var(--c-act)'],'organisations':['Organisations','var(--c-org)'],'money':['Money','var(--c-money)'],'composable counts (benchmark v2)':['Composable counts','var(--c-count)']};
+
+/* ---------------- module tiles ---------------- */
+const MODS=[['planner',3,'calls max per question','Planner'],['resolver',D.groups.length,'alias groups','Resolver'],['templates',D.templates.length,'Cypher templates','Templates'],
+  ['tools',D.tools.length,'retrieval tools','Tools'],['checks',4,'output checks','Checks'],['schema',Object.values(D.schema.nodes).filter(v=>v).length,'node labels with data','Graph']];
+$('#mods').innerHTML=MODS.map(([k,n,s,t])=>`<button class="mod" data-lib="${k}"><span>${t}</span><b>${n}</b><span>${s}</span></button>`).join('');
+
+/* ---------------- map ---------------- */
+const ST={
+  question:{x:70,y:80,ic:'Q',nm:'Question'},
+  planner:{x:230,y:80,ic:'LLM',nm:'Planner',lib:'planner'},
+  resolver:{x:400,y:80,ic:'ID',nm:'Resolver',lib:'resolver'},
+  templates:{x:130,y:240,ic:'21',nm:'Templates',lib:'templates'},
+  tools:{x:310,y:240,ic:'5',nm:'Retrieval tools',lib:'tools'},
+  free:{x:490,y:240,ic:'{ }',nm:'Free Cypher',lib:'checks',sub:'guard'},
+  graph:{x:310,y:375,ic:'DB',nm:'Neo4j graph',lib:'schema'},
+  checks:{x:180,y:495,ic:'✓',nm:'Checks',lib:'checks'},
+  answer:{x:450,y:495,ic:'=',nm:'Answer'}};
+const EDGES=[['question','planner'],['planner','resolver'],['resolver','templates'],['resolver','tools'],['resolver','free'],
+  ['templates','graph'],['tools','graph'],['free','graph'],['graph','checks'],['checks','answer']];
+const map=$('#map');
+const SC={question:'#9CCBFF',planner:'#9085e9',resolver:'#d95926',templates:'#3987e5',tools:'#199e70',free:'#c98500',graph:'#0ca30c',checks:'#d55181',answer:'#F2B544'};
+const defs=el('defs',{},map);
+{const f=el('filter',{id:'glow',x:'-50%',y:'-50%',width:'200%',height:'200%'},defs);el('feGaussianBlur',{stdDeviation:3.2,result:'b'},f);
+ const m=el('feMerge',{},f);el('feMergeNode',{in:'b'},m);el('feMergeNode',{in:'SourceGraphic'},m);}
+Object.entries(SC).forEach(([k,c])=>{const g=el('radialGradient',{id:'sg-'+k,cx:'35%',cy:'30%',r:'75%'},defs);
+  el('stop',{offset:0,'stop-color':'#ffffff','stop-opacity':.55},g);el('stop',{offset:.35,'stop-color':c},g);el('stop',{offset:1,'stop-color':c,'stop-opacity':.35},g);
+  const h=el('radialGradient',{id:'hg-'+k},defs);el('stop',{offset:0,'stop-color':c,'stop-opacity':.45},h);el('stop',{offset:1,'stop-color':c,'stop-opacity':0},h);});
+const curve=(a,b)=>{const A=ST[a],B=ST[b];if(A.y===B.y)return `M${A.x},${A.y}L${B.x},${B.y}`;const my=(A.y+B.y)/2;return `M${A.x},${A.y}C${A.x},${my} ${B.x},${my} ${B.x},${B.y}`;};
+const grad=(id,a,b,ca,cb)=>{const g=el('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:ST[a].x,y1:ST[a].y,x2:ST[b].x,y2:ST[b].y},defs);
+  el('stop',{offset:0,'stop-color':ca},g);el('stop',{offset:1,'stop-color':cb},g);return `url(#${id})`;};
+const edgeEls={};
+EDGES.forEach(([a,b],i)=>{edgeEls[a+'>'+b]=el('path',{d:curve(a,b),class:'edge',stroke:grad('eg'+i,a,b,SC[a],SC[b])},map);});
+edgeEls['checks>planner']=el('path',{d:`M${ST.checks.x-30},${ST.checks.y}C30,${ST.checks.y} 20,${ST.planner.y+60} ${ST.planner.x-28},${ST.planner.y+14}`,class:'edge retry',stroke:grad('egr','checks','planner',SC.checks,SC.planner)},map);
+el('text',{x:34,y:300,'font-size':10.5,fill:'#d55181',transform:'rotate(-90 34 300)','text-anchor':'middle'},map).textContent='retry, max 2';
+const stEls={};
+Object.entries(ST).forEach(([k,s])=>{const c=SC[k];const g=el('g',{class:'st',tabindex:s.lib?0:-1,role:s.lib?'button':'img','aria-label':s.nm},map);
+  el('circle',{cx:s.x,cy:s.y,r:48,class:'halo',fill:`url(#hg-${k})`},g);
+  el('circle',{cx:s.x,cy:s.y,r:30,class:'ring',stroke:c},g);
+  el('circle',{cx:s.x,cy:s.y,r:26,class:'core',fill:`url(#sg-${k})`,stroke:c},g);
+  const o=el('g',{class:'orbit'},g);el('circle',{cx:s.x+36,cy:s.y,r:2.6,fill:c},o);el('circle',{cx:s.x-36,cy:s.y,r:1.6,fill:'#fff','fill-opacity':.7},o);
+  if(!RM)el('animateTransform',{attributeName:'transform',type:'rotate',from:`0 ${s.x} ${s.y}`,to:`360 ${s.x} ${s.y}`,dur:'6s',repeatCount:'indefinite'},o);
+  el('text',{x:s.x,y:s.y+4,class:'ic'},g).textContent=s.ic;el('text',{x:s.x,y:s.y+50,class:'nm'},g).textContent=s.nm;
+  if(s.lib){g.addEventListener('click',()=>openLib(s.lib,g,s.sub));g.addEventListener('keydown',e=>{if(e.key==='Enter')openLib(s.lib,g,s.sub);});}
+  stEls[k]=g;});
+const packetG=el('g',{id:'packet'},map);
+const comet=[...Array(7)].map((_,i)=>el('circle',{r:Math.max(5-i*.6,1.2),cx:ST.question.x,cy:ST.question.y,'fill-opacity':1-i*.13,filter:i===0?'url(#glow)':''},packetG));
+const packet={setAttribute(k,v){comet[0].setAttribute(k,v);}};
+let hist=[];
+(function trailLoop(){const x=+comet[0].getAttribute('cx'),y=+comet[0].getAttribute('cy');hist.unshift([x,y]);hist=hist.slice(0,7*3);
+  for(let i=1;i<comet.length;i++){const p=hist[Math.min(i*3,hist.length-1)];comet[i].setAttribute('cx',p[0]);comet[i].setAttribute('cy',p[1]);}
+  if(!RM)requestAnimationFrame(trailLoop);})();
+
+const PATH=['question','planner','resolver','templates','graph','checks','answer'];
+let cur=0;
+function setStation(i){
+  const prev=cur;cur=i;
+  PATH.forEach((k,j)=>{stEls[k].classList.toggle('on',j===i);stEls[k].classList.toggle('done',j<i);});
+  Object.values(edgeEls).forEach(e=>e.classList.remove('lit'));
+  for(let j=1;j<=i;j++){const e=edgeEls[PATH[j-1]+'>'+PATH[j]];e&&e.classList.add('lit');}
+  if(i===5)edgeEls['checks>planner'].classList.add('lit');
+  if(i===3){['tools','free'].forEach(k=>stEls[k].classList.add('done'));}
+  const e=edgeEls[PATH[Math.max(i-1,0)]+'>'+PATH[i]];
+  if(e&&i>prev&&!RM){const L=e.getTotalLength(),t0=performance.now();
+    const f=now=>{const p=Math.min((now-t0)/700,1),pt=e.getPointAtLength(L*p);packet.setAttribute('cx',pt.x);packet.setAttribute('cy',pt.y);if(p<1)requestAnimationFrame(f);};requestAnimationFrame(f);}
+  else{packet.setAttribute('cx',ST[PATH[i]].x);packet.setAttribute('cy',ST[PATH[i]].y);}
+}
+
+/* ---------------- story steps ---------------- */
+const Q12=D.templates.find(t=>t.name==='transaction_total').bench.find(b=>b.id==='Q12');
+const R12=D.results.Q12;
+const oxf=D.demos['Oxfam'];
+const STEPS=[
+ {k:'question',t:'A question arrives',p:`Plain English, no query syntax. For example: "${esc(Q12.q)}"`,
+  ins:()=>typeInto(`<span class="s">"${esc(Q12.q)}"</span>`),it:'input',is:'example question'},
+ {k:'planner',t:'The planner chooses a tool',p:'One LLM call returns a JSON plan: a status, a tool name and its arguments. It may instead clarify or abstain with one of 17 reason codes. It never writes the numbers itself.',lib:'planner',
+  ins:()=>typeInto(`{<span class="k">"status"</span>: <span class="s">"answer"</span>,\n <span class="k">"tool"</span>: <span class="s">"transaction_total"</span>,\n <span class="k">"args"</span>: {<span class="k">"publisher"</span>: <span class="s">"oxfamus"</span>, <span class="k">"type_code"</span>: <span class="s">"4"</span>, <span class="k">"currency"</span>: <span class="s">"USD"</span>}}`),it:'plan (JSON)',is:'1 LLM call'},
+ {k:'resolver',t:'Names become identifiers',p:`The same organisation can appear under several refs. <b>${D.groups.length} curated alias groups</b> map loose names to every ref they cover; anything else falls back to scored name search. Typing "Oxfam" alone matches ${oxf.n} identifiers, which is why the planner asks which one.`,lib:'resolver',
+  ins:()=>{const refs=oxf.refs.slice(0,19);return `<div class="chips">`+refs.map((r,i)=>`<span class="chip ${r==='US-EIN-23-7069110'||r==='GB-CHC-202918'?'hl':''}" style="animation-delay:${i*45}ms">${esc(r)}</span>`).join('')+`</div>`},it:'resolve("Oxfam")',is:`${oxf.n} refs · alias:OXFAM_FAMILY`},
+ {k:'templates',t:`${D.templates.length} tested templates`,p:'When a template fits, the arguments fill named parameters, so user text never enters the Cypher. Every template returns the same three columns: key, value and evidence. Five retrieval tools and a guarded free-Cypher path cover what templates do not.',lib:'templates',
+  ins:()=>`<div class="tiles">`+D.templates.map((t,i)=>`<div class="${t.name==='transaction_total'?'hl':''}" style="animation-delay:${i*35}ms">${esc(t.name)}</div>`).join('')+`</div>`,it:'templates.TOOLS',is:'transaction_total selected'},
+ {k:'graph',t:'The graph does the arithmetic',p:`The query runs on Neo4j over <b>${D.expected_counts.nodes.toLocaleString()}</b> nodes. Money sums exact integer cents and divides by 100 once, so totals never drift.`,lib:'schema',
+  ins:()=>pathSvg(['Activity','HAS_TRANSACTION','Transaction'],{Activity:D.schema.nodes.Activity,Transaction:D.schema.nodes.Transaction}),it:'MATCH path',is:'Activity → Transaction'},
+ {k:'checks',t:'Checks before anything is shown',p:'Evidence ids must be real snapshot rows, a single value carries the key count, total or date, and reason codes must come from the fixed list. A failure goes back to the planner, at most twice.',lib:'checks',
+  ins:()=>`<div class="ticks">${['evidence ids are snapshot rows (31 cited)','scalar key is "total"','no reason code needed (status answer)'].map((s,i)=>`<div class="tick" style="animation-delay:${i*260}ms"><i>✓</i>${s}</div>`).join('')}</div>`,it:'contract.py',is:'0 retries'},
+ {k:'answer',t:'An answer with receipts',p:`<b>${R12.rows[0].value} USD</b>, citing ${R12.rows[0].evidence} source rows. Open any library above to see how each step is built.`,
+  ins:()=>`<div class="bigval">USD ${R12.rows[0].value}</div><div style="color:var(--t3);font:12px var(--mono);margin-top:6px">${R12.rows[0].evidence} evidence rows</div>`,it:'answer',is:'status: answer'}];
+$('#steps').innerHTML=STEPS.map((s,i)=>`<div class="step" data-i="${i}"><div class="no">${String(i+1).padStart(2,'0')} / ${String(STEPS.length).padStart(2,'0')}</div><h3>${s.t}</h3><p>${s.p}</p>${s.lib?`<button class="open" data-lib="${s.lib}">Open ${s.lib==='schema'?'graph schema':s.lib} library <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`:''}</div>`).join('');
+
+let typer=0;
+function typeInto(html){const id=++typer;setTimeout(()=>{const box=$('#ins .typed');if(!box)return;
+  if(RM){box.innerHTML=html;return;}
+  const parts=html.split(/(<[^>]+>)/);let out='',pi=0,ci=0;
+  (function tick(){if(id!==typer)return;if(pi>=parts.length){box.innerHTML=out;return;}
+    const p=parts[pi];if(p.startsWith('<')){out+=p;pi++;return tick();}
+    ci+=2;box.innerHTML=out+p.slice(0,ci)+'<span style="color:var(--glow)">▍</span>';if(ci>=p.length){out+=p;pi++;ci=0;}setTimeout(tick,16);})();},10);
+  return '<div class="typed"></div>';}
+function pathSvg(parts,counts){const w=520;let x=40;let s=`<svg viewBox="0 0 ${w} 110"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#5BA8FF"/></marker></defs>`;
+  const n1=60,n2=460;s+=`<line x1="${n1+34}" y1="48" x2="${n2-34}" y2="48" stroke="#5BA8FF" stroke-width="2" stroke-dasharray="4 6" marker-end="url(#ah)"><animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1s" repeatCount="indefinite"/></line>`;
+  s+=`<text x="${(n1+n2)/2}" y="40" text-anchor="middle" style="font:11px var(--mono);fill:#A9B4C4">:${parts[1]}</text>`;
+  [[n1,parts[0],'#3987e5'],[n2,parts[2],'#199e70']].forEach(([cx,l,c])=>{s+=`<circle cx="${cx}" cy="48" r="30" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width="2"/><text x="${cx}" y="52" text-anchor="middle" style="font:600 11px var(--sans);fill:#EEF2F8">${l}</text><text x="${cx}" y="98" text-anchor="middle" style="font:11px var(--mono);fill:#6B7789">${counts[l].toLocaleString()} rows</text>`;});
+  return s+'</svg>';}
+
+function showStep(i){const s=STEPS[i];document.querySelectorAll('.step').forEach(n=>n.classList.toggle('on',+n.dataset.i===i));
+  setStation(PATH.indexOf(s.k));$('#insT').textContent=s.it;$('#insS').textContent=s.is;
+  $('#ins').innerHTML=`<div class="ins">${s.ins()}</div>`;}
+let active=-1;
+const io=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){const i=+e.target.dataset.i;if(i!==active){active=i;showStep(i);}}});},{rootMargin:'-45% 0px -45% 0px'});
+document.querySelectorAll('.step').forEach(n=>io.observe(n));
+showStep(0);active=0;
+
+/* ---------------- library shell ---------------- */
+const lib=$('#lib'),body=$('#libbody');let origin=null,trail=[];
+const TITLES={planner:'Planner',resolver:'Resolver',templates:'Templates',tools:'Retrieval tools',checks:'Checks and guard',schema:'Graph schema'};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-lib]');if(b&&!lib.contains(b))openLib(b.dataset.lib,b);});
+function openLib(key,src,sub){origin=src;trail=[];lib.hidden=false;document.body.style.overflow='hidden';
+  const r=src.getBoundingClientRect(),ox=r.left+r.width/2,oy=r.top+r.height/2;
+  lib.style.transformOrigin=`${ox}px ${oy}px`;
+  if(!RM)lib.animate([{transform:'scale(.04)',opacity:0,borderRadius:'50%'},{transform:'scale(1)',opacity:1,borderRadius:'0'}],{duration:520,easing:'cubic-bezier(.2,.8,.2,1)'});
+  renderLib(key);if(sub==='guard')renderDetail('checks','guard');lib.scrollTop=0;$('#close').focus();}
+function closeLib(){const fin=()=>{lib.hidden=true;document.body.style.overflow='';origin&&origin.focus&&origin.focus();};
+  if(RM)return fin();lib.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.96)'}],{duration:220,easing:'ease-in'}).onfinish=fin;}
+$('#close').onclick=closeLib;addEventListener('keydown',e=>{if(e.key==='Escape'&&!lib.hidden){trail.length>1?renderLib(trail[0]):closeLib();}});
+function crumbs(){$('#crumbs').innerHTML=`<button data-c="-1">Engine</button><span>/</span>`+trail.map((t,i)=>i<trail.length-1?`<button data-c="${i}">${esc(i?t:TITLES[t])}</button><span>/</span>`:`<b>${esc(i?t:TITLES[t])}</b>`).join('');
+  $('#crumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>{const c=+b.dataset.c;c<0?closeLib():renderLib(trail[0]);});}
+function renderLib(key){trail=[key];crumbs();body.innerHTML='';LIB[key]();lib.scrollTop=0;}
+function renderDetail(key,id){trail=[key,id];crumbs();body.innerHTML='';DET[key](id);lib.scrollTop=0;}
+const head=(k,t,p)=>`<div class="libhead"><div class="kicker">${k}</div><h2>${t}</h2><p>${p}</p></div>`;
+const card=(i,html,on)=>{const b=document.createElement('button');b.className='card';b.style.animationDelay=(RM?0:i*30)+'ms';b.innerHTML=html;b.onclick=on;return b;};
+const ptable=(params,hot)=>{const ks=Object.keys(params);if(!ks.length)return '<p style="color:var(--t3);font-size:13px;margin:0">No parameters.</p>';
+  return `<div class="tbl"><table class="pt"><thead><tr><th>name</th><th>type</th><th>rule</th></tr></thead><tbody>`+ks.map(k=>{const s=params[k];
+  const rule=[s.values?`<div class="en">${s.values.map(v=>`<span>${esc(v)}</span>`).join('')}</div>`:'',s.pattern?`<code>${esc(s.pattern)}</code>`:'',s.min!=null?`${s.min} to ${s.max}`:'',s.default!=null?`default <code>${esc(JSON.stringify(s.default))}</code>`:'',s.doc?esc(s.doc):''].filter(Boolean).join(' ');
+  return `<tr data-p="${k}"><td>${k}${s.required?' <span class="req">required</span>':''}</td><td>${s.type}</td><td>${rule||'<span style="color:var(--t3)">any</span>'}</td></tr>`;}).join('')+`</tbody></table></div>`;};
+function hiCypher(c){let h=esc(c);
+  h=h.replace(/('[^']*')/g,'<span class="s">$1</span>');
+  h=h.replace(/\b(OPTIONAL MATCH|MATCH|WHERE|RETURN|WITH|ORDER BY|LIMIT|AND|OR|NOT|IS NULL|IS NOT NULL|AS|DISTINCT|UNWIND|IN|DESC|CASE|WHEN|THEN|ELSE|END|EXISTS)\b/g,'<span class="k">$1</span>');
+  h=h.replace(/\b(count|sum|collect|coalesce|reduce|date|size|min|max|toString|substring|split|head|keys)\(/g,'<span class="f">$1</span>(');
+  h=h.replace(/:([A-Z][A-Za-z_]+)/g,':<span class="lb">$1</span>');
+  h=h.replace(/\$(\w+)/g,'<span class="p" data-p="$1">$$$1</span>');return h;}
+function linkParams(scope){scope.querySelectorAll('[data-p]').forEach(n=>{const k=n.dataset.p;
+  n.addEventListener('mouseenter',()=>scope.querySelectorAll(`[data-p="${k}"]`).forEach(x=>x.classList.add('hot')));
+  n.addEventListener('mouseleave',()=>scope.querySelectorAll(`[data-p="${k}"]`).forEach(x=>x.classList.remove('hot')));});}
+
+const LIB={},DET={};
+
+/* ---------------- templates ---------------- */
+LIB.templates=()=>{body.innerHTML=head('Library · fa26/src/tools/templates.py',`${D.templates.length} Cypher templates`,'Each template is a fixed, parameterised read query. The planner only chooses one and fills its arguments; validation rejects any argument outside the declared type, list or pattern.')+
+  `<div class="filters" id="flt"></div><div class="grid" id="g"></div>`;
+  const cats=['all',...new Set(D.templates.map(t=>t.cat))];
+  const draw=c=>{const g=$('#g');g.innerHTML='';D.templates.filter(t=>c==='all'||t.cat===c).forEach((t,i)=>{const [cn,cc]=CATS[t.cat];
+    g.appendChild(card(i,`<span class="cat"><i style="background:${cc}"></i>${cn}</span><div class="nm">${t.name}</div><div class="ds">${esc(t.description)}</div><div class="ft"><span class="pill">${Object.keys(t.params).length} param${Object.keys(t.params).length===1?'':'s'}</span>${t.bench.length?`<span class="pill">${t.bench.length} benchmark q</span>`:''}${D.results[t.bench.find(b=>D.results[b.id])?.id]?'<span class="pill" style="border-color:var(--ok);color:var(--ok)">trial run</span>':''}</div>`,()=>renderDetail('templates',t.name)));});
+    document.querySelectorAll('#flt button').forEach(b=>b.classList.toggle('on',b.dataset.c===c));};
+  $('#flt').innerHTML=cats.map(c=>`<button data-c="${c}">${c==='all'?'All':CATS[c][0]} · ${c==='all'?D.templates.length:D.templates.filter(t=>t.cat===c).length}</button>`).join('');
+  $('#flt').querySelectorAll('button').forEach(b=>b.onclick=()=>draw(b.dataset.c));draw('all');};
+
+DET.templates=name=>{const t=D.templates.find(x=>x.name===name);const [cn,cc]=CATS[t.cat];
+  const ex=t.bench.length?t.bench:[];
+  body.innerHTML=`<div class="det"><div class="dhead"><div><span class="cat"><i style="background:${cc}"></i>${cn} · template</span><h2>${t.name}</h2><p>${esc(t.description)}</p><div class="note">${esc(t.coverage)}</div></div>
+    <div class="cov">${ex.length?`<button class="covbtn" id="covb">Benchmark coverage · ${ex.length}</button><div class="covpop" id="covp" hidden><small>regression (v1) and development only</small>${ex.map(b=>`<div><code>${b.id}</code>${esc(b.q)}</div>`).join('')}</div>`:`<span class="covbtn" style="cursor:default">No benchmark question routed here</span>`}</div></div>
+  <div class="two"><div class="box"><h4><span>Cypher</span><span>hover a $param</span></h4><pre class="code" id="cy">${hiCypher(t.cypher)}</pre></div>
+    <div class="box"><h4><span>Parameters and validation</span><span>validate_args()</span></h4>${ptable(t.params)}</div></div>
+  <div class="box run"><h4><span>Trial run</span><span>${ex.length?'example inputs come from the benchmark':'pick values to bind'}</span></h4>
+    <div class="runbar" id="exs"><button class="go" id="go">Run ▸</button>${ex.map((b,i)=>`<button class="ex ${i===0?'on':''}" data-i="${i}" title="${esc(b.q)}"><code>${b.id}</code>${esc(b.q)}</button>`).join('')}</div>
+    <div class="lane" id="lane"></div><div class="why" id="why"></div></div></div>`;
+  linkParams(body);
+  if(ex.length){$('#covb').onclick=e=>{e.stopPropagation();$('#covp').hidden=!$('#covp').hidden;};}
+  let sel=ex.findIndex(b=>D.results[b.id]);if(sel<0)sel=0;
+  $('#exs').querySelectorAll('.ex').forEach(b=>{b.classList.toggle('on',+b.dataset.i===sel);b.onclick=()=>{sel=+b.dataset.i;$('#exs').querySelectorAll('.ex').forEach(x=>x.classList.toggle('on',x===b));trial(t,ex[sel]);};});
+  $('#go').onclick=()=>trial(t,ex[sel]);
+  trial(t,ex[sel]);};
+
+function fill(t,args){const out={},miss=[];Object.entries(t.params).forEach(([k,s])=>{let v=args&&k in args?args[k]:s.default;if(v==null||v===''){if(s.required)miss.push(k);v=null;}out[k]=v;});return {out,miss};}
+function labelsIn(c){const nodes=[...c.matchAll(/\(\w*:(\w+)/g)].map(m=>m[1]),rels=[...c.matchAll(/\[\w*:(\w+)/g)].map(m=>m[1]);return {nodes:[...new Set(nodes)],rels:[...new Set(rels)]};}
+let runId=0;
+async function trial(t,b){const id=++runId;const lane=$('#lane'),why=$('#why');
+  const args=b?b.args:{};const {out,miss}=fill(t,args);const res=b&&D.results[b.id];
+  const P=[['1','Question'],['2','Plan'],['3','Validate'],['4','Graph path'],['5','Result']];
+  lane.innerHTML=P.map(([n,h])=>`<div class="ph"><div class="h"><i>${n}</i>${h}</div><div class="b"></div></div>`).join('');
+  const ph=[...lane.children];why.textContent='';
+  const cy=$('#cy');cy.innerHTML=hiCypher(t.cypher);linkParams(cy.parentElement);
+  const step=async(i,html,ms=650)=>{if(id!==runId)throw 0;ph.forEach((p,j)=>{p.classList.toggle('on',j===i);if(j<i)p.classList.add('done');});ph[i].querySelector('.b').innerHTML=html;await wait(ms);};
+  try{
+    await step(0,b?`<span class="mut">${b.id} · ${b.split}</span><br>${esc(b.q)}`:'<span class="mut">no benchmark question; defaults only</span>');
+    await step(1,`tool: <span class="ok">${t.name}</span><br>args: ${esc(JSON.stringify(args))}`);
+    await step(2,miss.length?`<span style="color:var(--bad)">missing required: ${miss.join(', ')}</span>`:Object.entries(out).filter(([k,v])=>v!=null).map(([k,v])=>`${k} = <span class="ok">${esc(JSON.stringify(v))}</span>`).join('<br>')+`<br><span class="mut">${Object.values(out).filter(v=>v==null).length} optional left null</span>`);
+    cy.querySelectorAll('.p').forEach(sp=>{const k=sp.dataset.p,v=out[k];if(v!=null){sp.className='v';sp.textContent=JSON.stringify(v);}});
+    const L=labelsIn(t.cypher);
+    await step(3,miniPath(L),900);
+    await step(4,res?res.rows.map(r=>`<div class="res">${esc(r.key)}: ${esc(typeof r.value==='number'?r.value.toLocaleString():r.value)}</div>`).join('')+`<span class="mut">${res.rows.reduce((s,r)=>s+r.evidence,0).toLocaleString()} evidence ids</span>`
+      :`<span class="mut">Connect to the graph to run this query.</span>`,10);
+    ph[4].classList.add('done');
+    why.innerHTML=b?`Example input is benchmark question <code>${b.id}</code> (${b.split}). ${res?`Result on the benchmark snapshot: ${esc(res.note)}.`:''}`:'';
+  }catch(e){}}
+function miniPath(L){const n=L.nodes.slice(0,3);if(!n.length)return '<span class="mut">no MATCH pattern</span>';
+  const w=240,step=n.length>1?(w-80)/(n.length-1):0;let s=`<svg viewBox="0 0 ${w} 96">`;
+  n.forEach((l,i)=>{const x=40+i*step;if(i)s+=`<line x1="${x-step+14}" y1="36" x2="${x-14}" y2="36" stroke="#5BA8FF" stroke-width="1.6" stroke-dasharray="3 4"><animate attributeName="stroke-dashoffset" from="0" to="-14" dur=".8s" repeatCount="indefinite"/></line>`;
+    s+=`<circle cx="${x}" cy="36" r="13" fill="#13305A" stroke="#5BA8FF"><animate attributeName="r" values="11;14;11" dur="1.6s" begin="${i*.3}s" repeatCount="indefinite"/></circle><text x="${x}" y="68" text-anchor="middle">${l}</text>`;});
+  return s+`</svg><span class="mut">${L.rels.map(r=>':'+r).join(' ')}</span>`;}
+
+/* ---------------- planner ---------------- */
+const PLAN_CARDS=[
+ ['plan','Plan format','One JSON object per call: status, reasons, explanation, tool, args and an optional cypher string.',
+  `{"status": "answer" | "abstain" | "clarify",\n "reasons": [],          // abstain/clarify only\n "explanation": "one sentence",\n "tool": "<tool name>" | "free_cypher" | null,\n "args": {...},          // exactly as declared\n "cypher": ""}           // only for free_cypher`],
+ ['rules','Routing rules','How the system prompt tells the model to choose.',
+  `Prefer a tool whenever one matches the question exactly; use free_cypher only when no tool fits.\nFor "how many activities ..." use count_activities (set only the filters the question states).\nSingle-value answers are keyed exactly: count, total, date; per-currency amounts use currency codes.\nAbstain when the snapshot cannot support the answer (outcomes, forecasts, balances, identities).\nClarify when the organisation or country is ambiguous or a money question does not fix measure, currency and period.`],
+ ['catalog','Tool catalogue',`${D.templates.length} templates, ${D.tools.length} retrieval tools and free_cypher are listed to the model with their parameters.`,null],
+ ['reasons','Reason codes',`${D.reasons.v1.length} v1 codes and ${D.reasons.v2.length} v2 codes. A v2 clarify or abstain carries exactly one.`,null],
+ ['retry','Retry loop','A failed check returns its message to the planner. At most 2 retries, so 1 to 3 LLM calls per question.',null]];
+LIB.planner=()=>{body.innerHTML=head('Library · fa26/src/ask.py','Planner','The only step that calls an LLM. It turns a question into a plan; everything after it is deterministic code.')+`<div class="grid" id="g" style="margin-top:22px"></div>`;
+  PLAN_CARDS.forEach((c,i)=>$('#g').appendChild(card(i,`<span class="cat"><i style="background:var(--glow)"></i>planner</span><div class="nm">${c[1]}</div><div class="ds">${esc(c[2])}</div>`,()=>renderDetail('planner',c[0]))));};
+DET.planner=id=>{const c=PLAN_CARDS.find(x=>x[0]===id);let inner='';
+  if(c[3])inner=`<div class="box" style="margin-top:20px"><h4><span>From build_system()</span></h4><pre class="code">${esc(c[3])}</pre></div>`;
+  if(id==='catalog')inner=`<div class="two"><div class="box"><h4><span>Templates</span><span>${D.templates.length}</span></h4><div class="codes">${D.templates.map(t=>`<span>${t.name}</span>`).join('')}</div></div><div class="box"><h4><span>Retrieval tools + free Cypher</span><span>${D.tools.length+1}</span></h4><div class="codes">${D.tools.map(t=>`<span>${t.name}</span>`).join('')}<span>free_cypher</span></div></div></div>`;
+  if(id==='reasons')inner=`<div class="two"><div class="box"><h4><span>v1 (Q01 to Q20)</span></h4><div class="codes">${D.reasons.v1.map(r=>`<span>${r}</span>`).join('')}</div></div><div class="box"><h4><span>v2 (V2Q*)</span></h4><div class="codes">${D.reasons.v2.map(r=>`<span>${r}</span>`).join('')}</div></div></div>`;
+  if(id==='retry')inner=`<div class="box" style="margin-top:20px"><h4><span>plan → execute → check</span><span>max_retries = 2</span></h4><svg viewBox="0 0 700 170" style="width:100%">
+    ${[['plan',110],['execute',350],['check',590]].map(([n,x])=>`<circle cx="${x}" cy="70" r="34" fill="#13305A" stroke="#5BA8FF" stroke-width="2"/><text x="${x}" y="75" text-anchor="middle" style="font:600 13px var(--mono);fill:#EEF2F8">${n}</text>`).join('')}
+    <path id="rp" d="M144,70 L316,70 M384,70 L556,70" stroke="#5BA8FF" stroke-width="2" stroke-dasharray="4 6" fill="none"><animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1s" repeatCount="indefinite"/></path>
+    <path d="M590,104 C590,160 110,160 110,104" stroke="#F2B544" stroke-width="2" stroke-dasharray="4 6" fill="none"><animate attributeName="stroke-dashoffset" from="0" to="20" dur="1s" repeatCount="indefinite"/></path>
+    <text x="350" y="150" text-anchor="middle" style="font:12px var(--mono);fill:#F2B544">error message back to the planner (retry 1, retry 2)</text></svg></div>`;
+  body.innerHTML=`<div class="det"><div class="dhead"><div><span class="cat"><i style="background:var(--glow)"></i>planner</span><h2>${c[1]}</h2><p>${esc(c[2])}</p></div></div>${inner}</div>`;};
+
+/* ---------------- resolver ---------------- */
+const RUNGS=[['exact-ref','Identifier typed as-is'],['country-alias','Country name or ISO-2'],['exact-name','Exact organisation name'],['alias','Curated alias group'],['name-search','Scored name match']];
+LIB.resolver=()=>{body.innerHTML=head('Library · fa26/src/tools/resolver.py','Resolver','Five rules, tried in order. The first that matches decides; candidates come back with a score so the caller can ask instead of merging silently.')+
+  `<div class="ladder" id="lad">${RUNGS.map(([k,d],i)=>`<div class="rung" data-k="${k}"><b>${i+1}. ${k}</b>${d}</div>`).join('')}</div>
+  <div class="box"><h4><span>Try it</span><span>outputs computed from the snapshot organisations</span></h4><div class="demo" id="demo">${Object.keys(D.demos).map(q=>`<button>${esc(q)}</button>`).join('')}</div><div class="out" id="out"></div></div>
+  <h3 style="margin:30px 0 4px;font-size:18px">Alias groups · ${D.groups.length}</h3><div class="grid" id="g" style="margin-top:12px"></div>`;
+  D.groups.forEach((g,i)=>$('#g').appendChild(card(i,`<span class="cat"><i style="background:var(--c-org)"></i>alias group</span><div class="nm">${g.group}</div><div class="ds">${g.aliases.map(esc).join(' · ')}</div><div class="ft"><span class="pill">${g.members.length} ref${g.members.length===1?'':'s'} in snapshot</span><span class="pill">${g.patterns.length} patterns</span></div>`,()=>renderDetail('resolver',g.group))));
+  const btns=[...$('#demo').children];btns.forEach(b=>b.onclick=()=>demo(b.textContent,b,btns));demo('Oxfam',btns[0],btns);};
+async function demo(q,b,btns){btns.forEach(x=>x.classList.toggle('on',x===b));const d=D.demos[q];
+  const via=d.kind==='country'?'country-alias':(d.via||'').startsWith('alias')?'alias':d.via;const rungs=[...$('#lad').children];rungs.forEach(r=>r.className='rung');
+  for(const r of rungs){if(r.dataset.k===via){r.classList.add('hit');break;}r.classList.add('pass');await wait(220);}
+  if(!$('#out'))return;$('#out').innerHTML=`<div style="font:13px var(--mono);color:var(--t2);margin-bottom:8px">${esc(d.note)}</div><div class="chips">${d.cands.map((c,i)=>`<span class="chip hl" style="animation-delay:${i*50}ms">${esc(c.ref)} <span style="color:var(--t3)">${esc(c.name)}</span></span>`).join('')}${d.n>d.cands.length?`<span class="chip" style="animation-delay:300ms">+${d.n-d.cands.length} more</span>`:''}</div>`;}
+DET.resolver=g=>{const G=D.groups.find(x=>x.group===g);
+  body.innerHTML=`<div class="det"><div class="dhead"><div><span class="cat"><i style="background:var(--c-org)"></i>alias group</span><h2>${G.group}</h2><p>Typed names that map here: ${G.aliases.map(a=>`<code>${esc(a)}</code>`).join(', ')}</p></div></div>
+  <div class="two"><div class="box"><h4><span>Members in the snapshot</span><span>${G.members.length}</span></h4><div class="tbl"><table class="pt"><tbody>${G.members.map(m=>`<tr><td>${esc(m.ref)}</td><td>${esc(m.name)}</td></tr>`).join('')}</tbody></table></div></div>
+  <div class="box"><h4><span>Match patterns</span><span>against "ref | name"</span></h4><pre class="code">${G.patterns.map(esc).join('\n')}</pre></div></div></div>`;};
+
+/* ---------------- tools ---------------- */
+LIB.tools=()=>{body.innerHTML=head('Library · fa26/retrieval/tools.py via src/tools/adapter.py','Retrieval tools','Five Python tools from the team retrieval layer, exposed to the planner through an adapter that converts their output to key, value and evidence.')+`<div class="grid" id="g" style="margin-top:22px"></div>`;
+  D.tools.forEach((t,i)=>$('#g').appendChild(card(i,`<span class="cat"><i style="background:var(--c-money)"></i>${t.money?'money tool':'tool'}</span><div class="nm">${t.name}</div><div class="ds">${esc(t.description)}</div><div class="ft"><span class="pill">${Object.keys(t.params).length} params</span><span class="pill">fn ${t.fn}</span></div>`,()=>renderDetail('tools',t.name))));};
+DET.tools=n=>{const t=D.tools.find(x=>x.name===n);
+  body.innerHTML=`<div class="det"><div class="dhead"><div><span class="cat"><i style="background:var(--c-money)"></i>retrieval tool · ${t.fn}()</span><h2>${t.name}</h2><p>${esc(t.description)}</p>${t.money?`<div class="note">Defaults differ from the templates on purpose: these tools default to measure <code>amount</code>${t.params.exclude_self?' and exclude the publisher itself':''}; the templates default to <code>net</code> to match the benchmark contracts.</div>`:''}</div></div>
+  <div class="box" style="margin-top:20px"><h4><span>Parameters</span><span>validate_retrieval_args()</span></h4>${ptable(t.params)}</div></div>`;};
+
+/* ---------------- checks ---------------- */
+const CHECKS=[['guard','Free-Cypher guard','A conservative read-only prefilter for queries the model writes itself. Not an authorisation boundary; live runs also use a read-only database user.','src/text2cypher_eval.py'],
+ ['evidence','Evidence ids','Every cited id must be a real row of a pinned snapshot table, written <table>.csv:row:<n>, or manifest:<table>.csv for a zero result.','src/tools/contract.py'],
+ ['scalar','Scalar keys','A single-value answer is keyed count, total or date, decided from the question wording.','src/tools/contract.py'],
+ ['reasons','Reason codes','Clarify and abstain must use the fixed vocabulary; a v2 question gets exactly one code.','src/tools/contract.py']];
+LIB.checks=()=>{body.innerHTML=head('Library · contract and guard','Checks and guard','Nothing reaches the page until these pass. A failure message goes back to the planner for another try.')+`<div class="grid" id="g" style="margin-top:22px"></div>`;
+  CHECKS.forEach((c,i)=>$('#g').appendChild(card(i,`<span class="cat"><i style="background:var(--ok)"></i>${c[3]}</span><div class="nm">${c[1]}</div><div class="ds">${esc(c[2])}</div><div class="ft"><span class="pill">live tester</span></div>`,()=>renderDetail('checks',c[0]))));};
+function guardJS(q){const R=[];const add=(ok,t)=>R.push([ok,t]);
+  add(!!q&&q.length<=20000,'present and at most 20,000 characters');
+  add(![';','//','/*','*/','`'].some(x=>q.includes(x)),'no ; // /* */ or backticks');
+  add(!/\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|CALL|LOAD|FOREACH|INSERT|ALTER|GRANT|DENY|REVOKE|USE)\b/i.test(q),'no write, admin or procedure clause');
+  add(/^(MATCH|OPTIONAL\s+MATCH|WITH|UNWIND|RETURN)\b/i.test(q),'starts with MATCH, OPTIONAL MATCH, WITH, UNWIND or RETURN');
+  add(/\bRETURN\b/i.test(q),'contains RETURN');return R;}
+const ROW=/^([A-Za-z0-9_]+\.csv):row:(\d+)$/;
+function evJS(e){const m=e.match(ROW);if(m)return [[D.manifest.includes(m[1]),`table ${m[1]} is in the pinned manifest`],[+m[2]>=1,'row number is 1 or more']];
+  if(e.startsWith('manifest:'))return [[D.manifest.includes(e.slice(9)),'manifest table exists']];return [[false,'matches <table>.csv:row:<n> or manifest:<table>.csv']];}
+function scalarJS(q){q=(q||'').trim().toLowerCase();if(q.startsWith('how many')||q.startsWith('what is the number of')||q.startsWith('count '))return 'count';
+  if(q.startsWith('how much')||/\b(total|sum|amount)\b/.test(q))return 'total';if(q.startsWith('when')||/\b(earliest|latest)\b.*\bdate\b|\bdate\b/.test(q))return 'date';return null;}
+DET.checks=id=>{const c=CHECKS.find(x=>x[0]===id);let ui='';
+  const S={guard:["MATCH (a:Activity) RETURN count(a) AS value","MATCH (a:Activity) DETACH DELETE a","MATCH (n) RETURN n; MATCH (m) RETURN m","CALL db.labels()"],
+    evidence:["nodes_activities.csv:row:12","nodes_transactions.csv:row:0","GB-CHC-202918-AFHA25","manifest:nodes_budgets.csv"],
+    scalar:[D.templates.find(t=>t.name==='transaction_total').bench[0].q,"How many activities are recorded in this snapshot?","When was the latest update?","Which publishers work in Yemen?"]};
+  if(id==='reasons')ui=`<div class="two"><div class="box"><h4><span>v1 codes</span></h4><div class="codes">${D.reasons.v1.map(r=>`<span>${r}</span>`).join('')}</div></div><div class="box"><h4><span>v2 codes</span><span>one per answer</span></h4><div class="codes">${D.reasons.v2.map(r=>`<span>${r}</span>`).join('')}</div><p style="font-size:12.5px;color:var(--t2);margin:12px 0 0">When several scope codes apply, country beats organisation beats funding.</p></div></div>`;
+  else ui=`<div class="box tester" style="margin-top:20px"><h4><span>Live tester</span><span>same rules as contract.py and the guard</span></h4><input id="tin" spellcheck="false" value="${esc(S[id][0])}"><div class="samples">${S[id].map(s=>`<button title="${esc(s)}">${esc(s)}</button>`).join('')}</div><div id="tout"></div></div>`;
+  body.innerHTML=`<div class="det"><div class="dhead"><div><span class="cat"><i style="background:var(--ok)"></i>${c[3]}</span><h2>${c[1]}</h2><p>${esc(c[2])}</p></div></div>${ui}</div>`;
+  if(id==='reasons')return;const inp=$('#tin');
+  const run=()=>{const v=inp.value;let html='';
+    if(id==='scalar'){const k=scalarJS(v);html=`<div class="verdict ${k?'ok':'no'}">${k?`single value is keyed "${k}"`:'no scalar key: multi-fact answer keeps its own keys'}</div>`;}
+    else{const R=id==='guard'?guardJS(v):evJS(v.trim());const ok=R.every(r=>r[0]);html=`<div class="verdict ${ok?'ok':'no'}">${ok?'✓ passes':'✕ rejected'}</div><div class="rules">${R.map(([o,t])=>`<div class="${o?'ok':'no'}"><i>${o?'✓':'✕'}</i>${esc(t)}</div>`).join('')}</div>`;}
+    $('#tout').innerHTML=html;};
+  inp.oninput=run;body.querySelectorAll('.samples button').forEach(b=>b.onclick=()=>{inp.value=b.title;run();});run();};
+
+/* ---------------- schema ---------------- */
+const SN={Organisation:[150,250,'#d95926','ref, name, publisher, source_id'],Activity:[450,250,'#3987e5','iati_identifier, publisher, title, status, humanitarian, default_currency, match_basis, start/end dates, last_updated, hotspot_countries, source_id'],
+  Transaction:[320,450,'#199e70','tx_id, type 1..4, type_name, date, value (signed), value_cents (exact), currency, source_id'],Budget:[600,450,'#c98500','type, status, value, currency, period_start, period_end, source_id'],
+  Country:[720,120,'#6250d6','code, name'],Sector:[780,270,'#e87ba4','sector_key'],Location:[590,80,'#1baf7a','location_id, name'],SDG:[760,400,'#8a96a8','sdg_key'],
+  Emergency:[300,80,'#555','(no rows in this snapshot)'],Region:[440,60,'#555','(no rows in this snapshot)'],PolicyMarker:[150,90,'#555','(no rows in this snapshot)']};
+const SE=[['Organisation','REPORTS','Activity',-26],['Organisation','PARTICIPATES_IN','Activity',26],['Activity','HAS_TRANSACTION','Transaction',0],['Organisation','PROVIDES','Transaction',-55],['Transaction','RECEIVED_BY','Organisation',-55],
+  ['Activity','HAS_BUDGET','Budget',0],['Activity','TARGETS','Country',0],['Activity','CLASSIFIED_AS','Sector',0],['Activity','LOCATED_AT','Location',0],['Activity','CONTRIBUTES_TO','SDG',0],
+  ['Activity','RESPONDS_TO','Emergency',0],['Activity','TARGETS_REGION','Region',0],['Activity','MARKED_WITH','PolicyMarker',0]];
+LIB.schema=()=>{const N=D.schema.nodes,R=D.schema.rels;
+  body.innerHTML=head('Library · fa26/retrieval/schema_prototype.py','Graph schema',`${Object.values(N).reduce((a,b)=>a+b,0).toLocaleString()} nodes from the pinned snapshot. Relationship CSV rows total ${Object.values(R).reduce((a,b)=>a+b,0).toLocaleString()}; the loaded graph has ${D.expected_counts.relationships.toLocaleString()} because duplicate participation rows merge.`)+
+  `<div class="schemawrap"><div class="box"><svg id="schema" viewBox="0 0 900 520"></svg></div><div class="box"><h4><span id="pn">Click a node</span><span id="pc"></span></h4><div class="props" id="pp">Each circle is sized by its CSV row count. Faded labels exist in the schema but have no rows in this snapshot.</div></div></div>`;
+  const svg=$('#schema');const E=el('g',{},svg),G=el('g',{},svg);const items=[];
+  SE.forEach(([a,r,b,off],i)=>{const [x1,y1]=SN[a],[x2,y2]=SN[b];const mx=(x1+x2)/2-(y2-y1)*off/200,my=(y1+y2)/2+(x2-x1)*off/200;
+    const g=el('g',{class:'se'+(R[r]?'':' empty')},E);const p=el('path',{d:`M${x1},${y1}Q${mx},${my} ${x2},${y2}`},g);
+    if(!RM){const L=p.getTotalLength();p.style.strokeDasharray=L;p.style.strokeDashoffset=L;p.style.transition=`stroke-dashoffset .9s ease ${i*.06}s`;requestAnimationFrame(()=>requestAnimationFrame(()=>p.style.strokeDashoffset=0));setTimeout(()=>p.style.strokeDasharray='',1800);}
+    const t=el('text',{x:(x1+x2)/2*.5+mx*.5,y:(y1+y2)/2*.5+my*.5-4,'text-anchor':'middle'},g);t.textContent=`${r} · ${R[r].toLocaleString()}`;items.push({g,a,b});});
+  Object.entries(SN).forEach(([k,[x,y,c,props]],i)=>{const n=N[k]||0,r=n?12+Math.sqrt(n)/4.2:10;
+    const g=el('g',{class:'sn'+(n?'':' empty')},G);el('circle',{cx:x,cy:y,r:r+8,fill:c,'fill-opacity':.12},g);
+    const cc=el('circle',{cx:x,cy:y,r,fill:c,'fill-opacity':1,stroke:'#07090F','stroke-width':2},g);
+    if(!RM)cc.animate([{r:0},{r}],{duration:600,delay:300+i*50,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'});
+    const t=el('text',{x,y:y+r+18,'text-anchor':'middle',style:'fill:#EEF2F8;font-weight:500'},g);t.textContent=k;
+    const t2=el('text',{x,y:y+r+32,'text-anchor':'middle',style:'font:10.5px var(--mono);fill:#6B7789'},g);t2.textContent=n.toLocaleString();
+    g.onclick=()=>{G.querySelectorAll('.sn').forEach(s=>s.classList.toggle('on',s===g));items.forEach(it=>it.g.classList.toggle('on',it.a===k||it.b===k));
+      $('#pn').textContent=k;$('#pc').textContent=n.toLocaleString()+' CSV rows';
+      const rels=SE.filter(e=>e[0]===k||e[2]===k).map(e=>`(${e[0]})-[:${e[1]}]->(${e[2]}) <span style="color:var(--t3)">${R[e[1]].toLocaleString()}</span>`);
+      $('#pp').innerHTML=`<b>properties</b><br>${esc(props)}<br><br><b>relationships</b><br>${rels.join('<br>')}${D.schema.deviations[SE.find(e=>(e[0]===k||e[2]===k)&&D.schema.deviations[e[1]])?.[1]]?`<br><br><span style="color:var(--amber)">${esc(D.schema.deviations.PARTICIPATES_IN)}</span>`:''}`;};});};
+DET.schema=()=>LIB.schema();
+</script>
+</body>
+</html>

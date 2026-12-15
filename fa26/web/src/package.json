@@ -1,0 +1,12 @@
+{
+  "name": "iati-atlas-web-src",
+  "private": true,
+  "description": "Builds static/vendor/atlas-route.js (route walkthrough, GSAP) from route.js. The page itself is assembled by assemble.py.",
+  "scripts": {
+    "bundle": "esbuild route.js --bundle --format=esm --minify --legal-comments=eof --outfile=../static/vendor/atlas-route.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "gsap": "3.13.0"
+  }
+}

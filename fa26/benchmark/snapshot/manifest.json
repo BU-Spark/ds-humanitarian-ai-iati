@@ -1,0 +1,196 @@
+{
+  "version": 3,
+  "label": "pipeline 2026-12-02",
+  "snapshot_id": "1ce500a67c53ac944d8092bce9d21d2628e99bea9eaf0b947b21f1f60535c338",
+  "source_commit": "1c81d2ad5c4deb3a8fc16023bea8f7e5d84d2942",
+  "source_directory": "data/graph",
+  "pinned_on": "2026-12-02",
+  "files": {
+    "nodes_activities.csv": {
+      "sha256": "62a4c0e7fc2e74981adfc06f43795a5cd9e5735db97cb9683212bda288db030e",
+      "rows": 449
+    },
+    "nodes_budgets.csv": {
+      "sha256": "fbd705f71f64416930d9406ed192f518a4dfb1a46a13274bacc9e09b2bd4f78d",
+      "rows": 3863
+    },
+    "nodes_countries.csv": {
+      "sha256": "8b02012fa73f4ae7d3ab2bb9c9bc0423b1f2fb3686ed3912de514b58627fb159",
+      "rows": 13
+    },
+    "nodes_emergencies.csv": {
+      "sha256": "e298e295fce25e35d4c861da3e7a31e3cd282fe82c3f0c7fd208405b6ac9b5da",
+      "rows": 0
+    },
+    "nodes_locations.csv": {
+      "sha256": "2a93b2ada053edd6d2fc480238066287ce4b61852e1ff8efbd8b83b824effd97",
+      "rows": 122
+    },
+    "nodes_organisations.csv": {
+      "sha256": "d4ad2c6a4706c9325129a1b1e7efee8526d31fc35a9e9deccdc891b2b5c7fab9",
+      "rows": 235
+    },
+    "nodes_policy_markers.csv": {
+      "sha256": "a71e0581e283b94badc8641a8eee7bc94daffd15eeb442fa4df21ce34304737f",
+      "rows": 0
+    },
+    "nodes_regions.csv": {
+      "sha256": "e6233120fde544dc5a7c7aa0fc09c109d42ae45e4bcf6f54880ef53cfb70f433",
+      "rows": 0
+    },
+    "nodes_sdgs.csv": {
+      "sha256": "d60b422bfe50b03c4958d33f22ac70e708eb54b4620a19fd26704625820206ce",
+      "rows": 2
+    },
+    "nodes_sectors.csv": {
+      "sha256": "be436faf68a5f1db16f8914b2b75f84b8e14504df2f6b30c86679f90633fac84",
+      "rows": 22
+    },
+    "nodes_transactions.csv": {
+      "sha256": "af5348bbdf7c2d659e422a74c769f84e93685042052499801252338afe81884e",
+      "rows": 24937
+    },
+    "rel_classified_as.csv": {
+      "sha256": "7fd532058f37a1022a75ba9ea7d227886db838fc15069b640c02567d9cb91c88",
+      "rows": 1051
+    },
+    "rel_contributes_to.csv": {
+      "sha256": "b772315f8b3ce9e031c7fbe7455862536ea8de26dc24ff257e882fde2bc2a51b",
+      "rows": 123
+    },
+    "rel_located_at.csv": {
+      "sha256": "71c5a053b3463d22133774a55b6ca0bf87b2ed095b49198ed41ca085acf4abe8",
+      "rows": 122
+    },
+    "rel_marked_with.csv": {
+      "sha256": "eee5a0a753f90706a9280493a237d67c28f8f95ca22f3d303e380de33cf22c1c",
+      "rows": 0
+    },
+    "rel_participates.csv": {
+      "sha256": "581cc8bda8839b626ea0cc0c6ea51bb99b916d797ac6209fb0a74af0d902c305",
+      "rows": 3443
+    },
+    "rel_related_activity.csv": {
+      "sha256": "86230d9d0eef469d38b2ca9e2b88d8f8deb654932efd7806e992ba2de08ffc2e",
+      "rows": 0
+    },
+    "rel_reports.csv": {
+      "sha256": "b982921bd884ca05cf0ec6d4b5b78c1f520d0f032bc38ca8bc1c50fce8f437a7",
+      "rows": 449
+    },
+    "rel_responds_to.csv": {
+      "sha256": "54d3db4718f396744fbb949622cefc0ab8a19478352ba1d533944c5a415a9b3a",
+      "rows": 0
+    },
+    "rel_targets_country.csv": {
+      "sha256": "31868b671fdca59e191884016dfcbbaf095845355fbe473e0556d8470fed987a",
+      "rows": 449
+    },
+    "rel_targets_region.csv": {
+      "sha256": "9920057f3fccc8c6ec3ac7bb2d16ae32b7c29ab75ff29afb2ca942a02635aa2d",
+      "rows": 0
+    },
+    "rel_transaction_edges.csv": {
+      "sha256": "6f5151a69650c5e1e3d9d18b278f8d01c8ab09f96c2713e516e890a1162f07dd",
+      "rows": 24100
+    }
+  },
+  "dataset": {
+    "activities": 449,
+    "transactions": 24937,
+    "publishers": {
+      "oxfamgb": {
+        "label": "Oxfam GB",
+        "short": "Oxfam GB",
+        "org_ref": "GB-CHC-202918",
+        "activities": 316
+      },
+      "wfp": {
+        "label": "World Food Programme",
+        "short": "WFP",
+        "org_ref": "XM-DAC-41140",
+        "activities": 122
+      },
+      "oxfamus": {
+        "label": "Oxfam America",
+        "short": "Oxfam America",
+        "org_ref": "US-EIN-237069110",
+        "activities": 11
+      }
+    },
+    "countries": {
+      "AF": {
+        "name": "Afghanistan",
+        "tier": "2",
+        "activities": 22
+      },
+      "CD": {
+        "name": "Democratic Republic of the Congo",
+        "tier": "2",
+        "activities": 36
+      },
+      "HT": {
+        "name": "Haiti",
+        "tier": "2",
+        "activities": 44
+      },
+      "LB": {
+        "name": "Lebanon",
+        "tier": "3",
+        "activities": 12
+      },
+      "MG": {
+        "name": "Madagascar",
+        "tier": "3",
+        "activities": 6
+      },
+      "ML": {
+        "name": "Mali",
+        "tier": "3",
+        "activities": 32
+      },
+      "MM": {
+        "name": "Myanmar",
+        "tier": "3",
+        "activities": 36
+      },
+      "NG": {
+        "name": "Nigeria",
+        "tier": "1",
+        "activities": 38
+      },
+      "PS": {
+        "name": "Palestine",
+        "tier": "1",
+        "activities": 45
+      },
+      "SD": {
+        "name": "Sudan",
+        "tier": "1",
+        "activities": 10
+      },
+      "SO": {
+        "name": "Somalia",
+        "tier": "1",
+        "activities": 43
+      },
+      "SS": {
+        "name": "South Sudan",
+        "tier": "1",
+        "activities": 59
+      },
+      "YE": {
+        "name": "Yemen",
+        "tier": "1",
+        "activities": 66
+      }
+    },
+    "activity_start_min": "2007-11-01",
+    "activity_end_max": "2031-12-31"
+  },
+  "limitations": [
+    "Exported filtered data, not raw XML or independently validated humanitarian ground truth.",
+    "No historical snapshots or external needs data.",
+    "Positional source IDs are meaningful only with this snapshot hash."
+  ]
+}

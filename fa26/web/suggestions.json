@@ -1,0 +1,698 @@
+{
+ "built": "2026-12-02",
+ "snapshot": "1ce500a67c53ac94",
+ "count": 60,
+ "suggestions": [
+  {
+   "q": "How many activities target Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "SD"
+   },
+   "country": "SD",
+   "publisher": null,
+   "rows": 1,
+   "value": 10
+  },
+  {
+   "q": "How many activities does each publisher have in Sudan?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "SD"
+   },
+   "country": "SD",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "SD"
+   },
+   "country": "SD",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 1
+  },
+  {
+   "q": "How many WFP activities target Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "SD"
+   },
+   "country": "SD",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 9
+  },
+  {
+   "q": "How many activities target South Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "SS"
+   },
+   "country": "SS",
+   "publisher": null,
+   "rows": 1,
+   "value": 59
+  },
+  {
+   "q": "How many activities does each publisher have in South Sudan?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "SS"
+   },
+   "country": "SS",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target South Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "SS"
+   },
+   "country": "SS",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 49
+  },
+  {
+   "q": "How many Oxfam America activities target South Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "SS"
+   },
+   "country": "SS",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 2
+  },
+  {
+   "q": "How many WFP activities target South Sudan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "SS"
+   },
+   "country": "SS",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 8
+  },
+  {
+   "q": "How many activities target Yemen?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "YE"
+   },
+   "country": "YE",
+   "publisher": null,
+   "rows": 1,
+   "value": 66
+  },
+  {
+   "q": "How many activities does each publisher have in Yemen?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "YE"
+   },
+   "country": "YE",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Yemen?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "YE"
+   },
+   "country": "YE",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 51
+  },
+  {
+   "q": "How many Oxfam America activities target Yemen?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "YE"
+   },
+   "country": "YE",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 1
+  },
+  {
+   "q": "How many WFP activities target Yemen?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "YE"
+   },
+   "country": "YE",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 14
+  },
+  {
+   "q": "How many activities target Palestine?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "PS"
+   },
+   "country": "PS",
+   "publisher": null,
+   "rows": 1,
+   "value": 45
+  },
+  {
+   "q": "How many activities does each publisher have in Palestine?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "PS"
+   },
+   "country": "PS",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Palestine?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "PS"
+   },
+   "country": "PS",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 39
+  },
+  {
+   "q": "How many Oxfam America activities target Palestine?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "PS"
+   },
+   "country": "PS",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 1
+  },
+  {
+   "q": "How many WFP activities target Palestine?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "PS"
+   },
+   "country": "PS",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 5
+  },
+  {
+   "q": "How many activities target Nigeria?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "NG"
+   },
+   "country": "NG",
+   "publisher": null,
+   "rows": 1,
+   "value": 38
+  },
+  {
+   "q": "How many activities does each publisher have in Nigeria?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "NG"
+   },
+   "country": "NG",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Nigeria?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "NG"
+   },
+   "country": "NG",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 22
+  },
+  {
+   "q": "How many Oxfam America activities target Nigeria?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "NG"
+   },
+   "country": "NG",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 4
+  },
+  {
+   "q": "How many WFP activities target Nigeria?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "NG"
+   },
+   "country": "NG",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 12
+  },
+  {
+   "q": "How many activities target Somalia?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "SO"
+   },
+   "country": "SO",
+   "publisher": null,
+   "rows": 1,
+   "value": 43
+  },
+  {
+   "q": "How many activities does each publisher have in Somalia?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "SO"
+   },
+   "country": "SO",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Somalia?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "SO"
+   },
+   "country": "SO",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 30
+  },
+  {
+   "q": "How many Oxfam America activities target Somalia?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "SO"
+   },
+   "country": "SO",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 2
+  },
+  {
+   "q": "How many WFP activities target Somalia?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "SO"
+   },
+   "country": "SO",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 11
+  },
+  {
+   "q": "How many activities target Afghanistan?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "AF"
+   },
+   "country": "AF",
+   "publisher": null,
+   "rows": 1,
+   "value": 22
+  },
+  {
+   "q": "How many activities does each publisher have in Afghanistan?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "AF"
+   },
+   "country": "AF",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Afghanistan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "AF"
+   },
+   "country": "AF",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 15
+  },
+  {
+   "q": "How many WFP activities target Afghanistan?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "AF"
+   },
+   "country": "AF",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 7
+  },
+  {
+   "q": "How many activities target Democratic Republic of the Congo?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "CD"
+   },
+   "country": "CD",
+   "publisher": null,
+   "rows": 1,
+   "value": 36
+  },
+  {
+   "q": "How many activities does each publisher have in Democratic Republic of the Congo?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "CD"
+   },
+   "country": "CD",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Democratic Republic of the Congo?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "CD"
+   },
+   "country": "CD",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 27
+  },
+  {
+   "q": "How many WFP activities target Democratic Republic of the Congo?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "CD"
+   },
+   "country": "CD",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 9
+  },
+  {
+   "q": "How many activities target Haiti?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "HT"
+   },
+   "country": "HT",
+   "publisher": null,
+   "rows": 1,
+   "value": 44
+  },
+  {
+   "q": "How many activities does each publisher have in Haiti?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "HT"
+   },
+   "country": "HT",
+   "publisher": null,
+   "rows": 3,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Haiti?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "HT"
+   },
+   "country": "HT",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 33
+  },
+  {
+   "q": "How many Oxfam America activities target Haiti?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus",
+    "country_code": "HT"
+   },
+   "country": "HT",
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 1
+  },
+  {
+   "q": "How many WFP activities target Haiti?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "HT"
+   },
+   "country": "HT",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 10
+  },
+  {
+   "q": "How many activities target Lebanon?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "LB"
+   },
+   "country": "LB",
+   "publisher": null,
+   "rows": 1,
+   "value": 12
+  },
+  {
+   "q": "How many activities does each publisher have in Lebanon?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "LB"
+   },
+   "country": "LB",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Lebanon?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "LB"
+   },
+   "country": "LB",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 5
+  },
+  {
+   "q": "How many WFP activities target Lebanon?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "LB"
+   },
+   "country": "LB",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 7
+  },
+  {
+   "q": "How many activities target Madagascar?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "MG"
+   },
+   "country": "MG",
+   "publisher": null,
+   "rows": 1,
+   "value": 6
+  },
+  {
+   "q": "How many activities does each publisher have in Madagascar?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "MG"
+   },
+   "country": "MG",
+   "publisher": null,
+   "rows": 1,
+   "value": 6
+  },
+  {
+   "q": "How many WFP activities target Madagascar?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "MG"
+   },
+   "country": "MG",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 6
+  },
+  {
+   "q": "How many activities target Myanmar?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "MM"
+   },
+   "country": "MM",
+   "publisher": null,
+   "rows": 1,
+   "value": 36
+  },
+  {
+   "q": "How many activities does each publisher have in Myanmar?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "MM"
+   },
+   "country": "MM",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Myanmar?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "MM"
+   },
+   "country": "MM",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 21
+  },
+  {
+   "q": "How many WFP activities target Myanmar?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "MM"
+   },
+   "country": "MM",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 15
+  },
+  {
+   "q": "How many activities target Mali?",
+   "tool": "count_activities",
+   "args": {
+    "country_code": "ML"
+   },
+   "country": "ML",
+   "publisher": null,
+   "rows": 1,
+   "value": 32
+  },
+  {
+   "q": "How many activities does each publisher have in Mali?",
+   "tool": "activities_per_publisher_by_country",
+   "args": {
+    "country_code": "ML"
+   },
+   "country": "ML",
+   "publisher": null,
+   "rows": 2,
+   "value": null
+  },
+  {
+   "q": "How many Oxfam GB activities target Mali?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb",
+    "country_code": "ML"
+   },
+   "country": "ML",
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 23
+  },
+  {
+   "q": "How many WFP activities target Mali?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp",
+    "country_code": "ML"
+   },
+   "country": "ML",
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 9
+  },
+  {
+   "q": "How many activities does Oxfam GB have?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamgb"
+   },
+   "country": null,
+   "publisher": "oxfamgb",
+   "rows": 1,
+   "value": 316
+  },
+  {
+   "q": "How many activities does Oxfam America have?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "oxfamus"
+   },
+   "country": null,
+   "publisher": "oxfamus",
+   "rows": 1,
+   "value": 11
+  },
+  {
+   "q": "How many activities does WFP have?",
+   "tool": "count_activities",
+   "args": {
+    "publisher": "wfp"
+   },
+   "country": null,
+   "publisher": "wfp",
+   "rows": 1,
+   "value": 122
+  }
+ ]
+}

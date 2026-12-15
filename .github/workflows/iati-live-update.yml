@@ -1,0 +1,120 @@
+# Scheduled IATI refresh (live updates + verified snapshot store).
+#
+# Runs DAILY; live_updates.py only does real work when the last successful
+# refresh is 7+ days old (or a previous attempt failed), so a failed run is
+# retried the next day instead of a week later.
+#
+# The snapshot store, updater state and data/raw are carried between runs
+# with actions/cache. That cache is a convenience, NOT a backup: GitHub
+# evicts entries unused for 7 days and caps total size at 10 GB. The run
+# manifests are uploaded as artifacts every run; keep the authoritative
+# store somewhere durable (see fa26/docs/refresh.md).
+name: IATI live update
+
+on:
+  schedule:
+    - cron: "17 6 * * *"       # daily 06:17 UTC; the 7-day interval gates real work
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Refresh now even if not due"
+        type: boolean
+        default: false
+
+concurrency:
+  group: iati-live-update
+  cancel-in-progress: false
+
+# the weekly re-pin opens a pull request (George, 2026-12-03): it needs to push a branch and open the PR
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fa26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Restore snapshot store, updater state and the last built graph
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            fa26/data/snapshots
+            fa26/data/live_updates
+            fa26/data/raw
+            fa26/data/graph
+          key: iati-refresh-${{ github.run_id }}
+          restore-keys: iati-refresh-
+      - name: Run tests
+        # the engine tests import ask.py (dotenv, langchain, langgraph); without these the step fails at collection
+        run: pip install pytest -r web/requirements-deploy.txt && python -m pytest -q
+      # no --sync: spaces/data must never receive an unpinned candidate (review); the candidate goes live only through
+      # scripts/build_dataset.py pin --version N+1 (DATA-7)
+      - name: Refresh
+        run: python src/live_updates.py ${{ inputs.force && '--force' || '' }}
+      - name: Status
+        if: always()
+        run: python src/live_updates.py --status
+      # weekly re-pin, reviewed by a person: when the refreshed candidate differs from the pinned dataset, pin it as
+      # version N+1, recompute both answer keys, the KB and the page data, run the tests, and open a pull request.
+      # After a person merges it, the release runs locally: bash fa26/scripts/release.sh <branch> (graph load, suggestions,
+      # deploy gate, deploy; credentials stay in fa26/.env, no repository secrets). Nothing here touches the live site.
+      # GitHub runs scheduled workflows only from the default branch, so this job starts once the file reaches main.
+      - name: Compare the candidate with the pinned dataset
+        id: diff
+        run: |
+          set +e
+          python scripts/build_dataset.py diff --from data/graph
+          rc=$?
+          if [ $rc -eq 10 ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; elif [ $rc -ne 0 ]; then exit $rc; fi
+      - name: Re-pin and open a pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IATI_KB_PATH: ${{ github.workspace }}/fa26/data/kb/kb.sqlite
+        run: |
+          set -e
+          day=$(date -u +%Y-%m-%d)
+          br="refresh-${{ steps.diff.outputs.candidate }}"
+          if git ls-remote --exit-code --heads origin "$br" >/dev/null; then
+            echo "a pull request for this candidate already exists ($br)"; exit 0
+          fi
+          git switch -c "$br"
+          python scripts/build_dataset.py repin --from data/graph --summary /tmp/repin.md
+          IATI_SUGGESTIONS_PENDING=1 python -m pytest -q
+          git config user.name "iati-refresh-bot"
+          git config user.email "iati-refresh-bot@users.noreply.github.com"
+          git add benchmark web/static
+          git commit -q -m "Weekly re-pin $day (dataset version bump, answer keys recomputed)"
+          git push -u origin "$br"
+          gh pr create --base dev --head "$br" --title "Weekly data re-pin $day" --body-file /tmp/repin.md
+      # saved on failure too, so the failure count and the last error carry over to the next run
+      - name: Save snapshot store, updater state and graph
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            fa26/data/snapshots
+            fa26/data/live_updates
+            fa26/data/raw
+            fa26/data/graph
+          key: iati-refresh-${{ github.run_id }}
+      - name: Upload graph CSVs, manifests and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iati-refresh-${{ github.run_number }}
+          if-no-files-found: ignore
+          path: |
+            fa26/data/graph/
+            fa26/data/snapshots/runs/
+            fa26/data/snapshots/latest.json
+            fa26/data/live_updates/state.json
+            fa26/data/live_updates/update_log.jsonl
+            fa26/data/live_updates/live_updates.log
