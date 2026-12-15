@@ -215,8 +215,8 @@ Client guidance (Brent, Sylvan, Amy): IATI data only for the knowledge base, que
 | Retrieval tools, Neo4j loader, entity resolver, schema | Alex | `fa26/retrieval/`, `src/tools/` | Merged via PR #8 |
 | Benchmark, pinned snapshots | Deniz | `fa26/benchmark/`, `benchmark/snapshot/` | Snapshots merged (PR #7) |
 | Knowledge base (keyword search, synonyms, count) | Devansh | `fa26/kb/`, `docs/knowledge-base.md` | Milestone 1 done; merged to `dev` via PR #12 |
-| Review and merges into `dev` | Naky | | |
-| Project management | Varuni | | |
+
+Management: Varuni (Project Manager), Naky (Technical Project Manager), Justin (Program Lead)
 
 ### Documentation
 
